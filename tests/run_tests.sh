@@ -164,16 +164,26 @@ check_bash() {
 check "stage0: empty input exits 0" "" ""
 
 # ---------------------------------------------------------------- stage 1
-# Until stage 3 the REPL echoes each line back instead of running it.
-check "stage1: no prompt when stdin is not a tty" "hello" "hello"
-check "stage1: reads several lines" $'one\ntwo\nthree' $'one\ntwo\nthree'
-check "stage1: blank and space-only lines ignored" $'\n   \n\t\na\n\n' "a"
-check "stage1: exit stops reading" $'a\nexit\nb' "a"
+# Until stage 3 the REPL prints each line's tokens instead of running it,
+# one per line, with words in [brackets].
+check "stage1: no prompt when stdin is not a tty" "hello" "[hello]"
+check "stage1: reads several lines" $'one\ntwo\nthree' $'[one]\n[two]\n[three]'
+check "stage1: blank and space-only lines ignored" $'\n   \n\t\na\n\n' "[a]"
+check "stage1: exit stops reading" $'a\nexit\nb' "[a]"
 check "stage1: exit with surrounding spaces" $'  exit  \nb' ""
-check "stage1: exitx is not exit" $'exitx\nexit' "exitx"
-NO_EOL=1 check "stage1: last line without newline" $'a\nb' $'a\nb'
+check "stage1: exitx is not exit" $'exitx\nexit' "[exitx]"
+NO_EOL=1 check "stage1: last line without newline" $'a\nb' $'[a]\n[b]'
 NO_EOL=1 check "stage1: completely empty stdin" "" ""
-check "stage1: long line" "$(printf 'x%.0s' $(seq 1 5000))" "$(printf 'x%.0s' $(seq 1 5000))"
+LONG=$(printf 'x%.0s' $(seq 1 5000))
+check "stage1: long line" "$LONG" "[$LONG]"
+
+# ---------------------------------------------------------------- stage 2
+check "stage2: operators split without spaces" "ls|wc" $'[ls]\n|\n[wc]'
+check "stage2: adjacent quotes join" "\"a\"'b'c" "[abc]"
+check "stage2: unterminated quote is a syntax error, not a crash" \
+    $'echo "oops\nafter' "[after]" 0 "mysh: syntax error: unterminated double quote"
+check "stage2: syntax error on last line sets status 2" \
+    "echo 'oops" "" 2 "mysh: syntax error: unterminated single quote"
 
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
