@@ -9,3 +9,6 @@
 # test scratch
 /tests/tmp/
 valgrind-*.log
+
+# personal study notes (kept local only)
+/docs/notes/

@@ -1,7 +1,7 @@
 # mysh
 
 A small Unix shell written in C11 using only POSIX APIs. Work in progress:
-built stage by stage, see `docs/notes/`.
+built stage by stage.
 
 ## Build
 
