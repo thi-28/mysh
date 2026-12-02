@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Newer Ubuntu kernels use more mmap randomness than older ASan
+      # runtimes expect, which makes sanitized binaries crash at startup.
+      - name: Reduce ASLR entropy for ASan
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Build
+        run: make
+
+      - name: Test
+        run: make test
+
+      - name: Test under ASan + UBSan
+        run: make asan
+
+  valgrind:
+    name: valgrind (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Valgrind
+        run: sudo apt-get update && sudo apt-get install -y valgrind
+
+      - name: Test under Valgrind
+        run: make valgrind

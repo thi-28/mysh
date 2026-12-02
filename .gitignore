@@ -1,0 +1,11 @@
+# build output
+/build/
+/mysh
+/mysh-asan
+*.o
+*.d
+*.dSYM/
+
+# test scratch
+/tests/tmp/
+valgrind-*.log

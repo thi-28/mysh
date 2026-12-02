@@ -1,0 +1,67 @@
+# mysh Makefile
+#
+#   make          build ./mysh
+#   make test     unit tests (tests/test_*.c) + end-to-end tests (tests/run_tests.sh)
+#   make asan     rebuild everything with AddressSanitizer + UBSan and run the tests
+#   make valgrind run the tests with every mysh process under Valgrind (Linux only)
+#   make clean    remove build output
+#
+# BUILD, BIN and SAN are overridable so `asan` can reuse the same rules with
+# a separate object directory (sanitized and plain objects must not mix).
+
+BUILD ?= build
+BIN   ?= mysh
+SAN   ?=
+
+CC       ?= cc
+CPPFLAGS := -D_POSIX_C_SOURCE=200809L
+CFLAGS   := -std=c11 -Wall -Wextra -Werror -pedantic -g $(SAN)
+LDFLAGS  := $(SAN)
+
+SANITIZERS := -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+
+SRCS      := $(wildcard src/*.c)
+OBJS      := $(SRCS:src/%.c=$(BUILD)/%.o)
+LIB_OBJS  := $(filter-out $(BUILD)/main.o,$(OBJS))
+UNIT_SRCS := $(wildcard tests/test_*.c)
+UNIT_BINS := $(UNIT_SRCS:tests/%.c=$(BUILD)/%)
+
+.PHONY: all test unit e2e asan valgrind clean
+
+all: $(BIN)
+
+$(BIN): $(OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(OBJS)
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+$(BUILD)/%.o: src/%.c | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+# Unit tests link against every module except main.o.
+$(BUILD)/test_%: tests/test_%.c tests/test.h $(LIB_OBJS) | $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc -o $@ $< $(LIB_OBJS) $(LDFLAGS)
+
+test: unit e2e
+
+unit: $(UNIT_BINS)
+	@for t in $(UNIT_BINS); do ./$$t || exit 1; done
+
+e2e: $(BIN)
+	@MYSH=./$(BIN) tests/run_tests.sh
+
+asan:
+	$(MAKE) test BUILD=build/asan BIN=mysh-asan SAN="$(SANITIZERS)"
+
+VALGRIND := valgrind --quiet --leak-check=full --errors-for-leak-kinds=definite,indirect \
+            --error-exitcode=99 --child-silent-after-fork=yes
+
+valgrind: $(BIN) $(UNIT_BINS)
+	@for t in $(UNIT_BINS); do $(VALGRIND) ./$$t || exit 1; done
+	@MYSH=./$(BIN) MYSH_WRAP="$(VALGRIND)" TEST_TIMEOUT=60 tests/run_tests.sh
+
+clean:
+	rm -rf build mysh mysh-asan
+
+-include $(OBJS:.o=.d)

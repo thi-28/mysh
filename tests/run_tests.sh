@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+#
+# End-to-end tests for mysh.
+#
+# Each test feeds a script to mysh on stdin (so mysh runs non-interactively)
+# and checks stdout, stderr and the exit status. Tests run inside a fresh
+# scratch directory that holds a copy of tests/fixtures/.
+#
+#   check      NAME INPUT WANT_STDOUT [WANT_STATUS] [WANT_STDERR]
+#              WANT_STATUS defaults to 0. If WANT_STDERR is omitted, stderr
+#              must be empty (this is how sanitizer reports are caught);
+#              pass '*' to ignore stderr.
+#   check_bash NAME INPUT
+#              run INPUT through mysh and bash, compare stdout and status.
+#
+# Environment:
+#   MYSH          path to the binary under test (default ./mysh)
+#   MYSH_WRAP     command prefix, e.g. "valgrind --error-exitcode=99"
+#   TEST_TIMEOUT  seconds before a hung test is killed (default 10)
+#
+# Usage: tests/run_tests.sh [NAME_FILTER]
+
+set -u
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+MYSH=${MYSH:-./mysh}
+MYSH_BIN="$(cd "$(dirname "$MYSH")" && pwd)/$(basename "$MYSH")"
+MYSH_WRAP=${MYSH_WRAP:-}
+TEST_TIMEOUT=${TEST_TIMEOUT:-10}
+BASH_BIN=${BASH_BIN:-bash}
+FILTER=${1:-}
+
+if [ ! -x "$MYSH_BIN" ]; then
+    echo "run_tests: $MYSH_BIN is not executable (run make first)" >&2
+    exit 2
+fi
+
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/mysh-tests.XXXXXX")
+trap 'rm -rf "$SCRATCH"' EXIT
+WORK=$SCRATCH/work
+
+# A predictable environment, identical for mysh and bash.
+export HOME=$SCRATCH/home
+export LC_ALL=C
+unset OLDPWD CDPATH
+mkdir -p "$HOME"
+
+pass=0
+fail=0
+
+should_run() {
+    [ -z "$FILTER" ] || [[ "$1" == *"$FILTER"* ]]
+}
+
+fresh_workdir() {
+    rm -rf "$WORK"
+    mkdir -p "$WORK"
+    if [ -d "$ROOT/tests/fixtures" ]; then
+        cp -R "$ROOT/tests/fixtures/." "$WORK/"
+    fi
+}
+
+# run_capture CMD...: run CMD in $WORK with stdin from $SCRATCH/in, saving
+# stdout/stderr to $SCRATCH/out and $SCRATCH/err. Sets RUN_STATUS. A command
+# that outlives TEST_TIMEOUT is killed and gets status "timeout".
+run_capture() {
+    (cd "$WORK" && exec "$@" <"$SCRATCH/in" >"$SCRATCH/out" 2>"$SCRATCH/err") &
+    local pid=$! ticks=0 limit=$((TEST_TIMEOUT * 20))
+    while kill -0 "$pid" 2>/dev/null; do
+        sleep 0.05
+        ticks=$((ticks + 1))
+        if [ "$ticks" -ge "$limit" ]; then
+            kill -KILL "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null
+            RUN_STATUS=timeout
+            return
+        fi
+    done
+    wait "$pid"
+    RUN_STATUS=$?
+}
+
+report_failure() {
+    local name=$1 input=$2
+    shift 2
+    fail=$((fail + 1))
+    echo "FAIL: $name"
+    echo "  input:"
+    printf '%s\n' "$input" | sed 's/^/    | /'
+    printf '%s\n' "$@" | sed 's/^/  /'
+}
+
+check() {
+    local name=$1 input=$2 want_out=$3 want_status=${4:-0}
+    local check_err=0 want_err=
+    if [ $# -ge 5 ]; then
+        want_err=$5
+        [ "$want_err" = "*" ] || check_err=1
+    else
+        check_err=1
+    fi
+    should_run "$name" || return 0
+
+    fresh_workdir
+    printf '%s\n' "$input" >"$SCRATCH/in"
+    # shellcheck disable=SC2086  # MYSH_WRAP is intentionally word-split
+    run_capture $MYSH_WRAP "$MYSH_BIN"
+    local got_out got_err
+    got_out=$(cat "$SCRATCH/out")
+    got_err=$(cat "$SCRATCH/err")
+
+    if [ "$got_out" == "$want_out" ] && [ "$RUN_STATUS" == "$want_status" ] &&
+        { [ "$check_err" = 0 ] || [ "$got_err" == "$want_err" ]; }; then
+        pass=$((pass + 1))
+    else
+        report_failure "$name" "$input" \
+            "stdout want: $(printf '%q' "$want_out")" \
+            "stdout got:  $(printf '%q' "$got_out")" \
+            "status want: $want_status  got: $RUN_STATUS" \
+            "stderr want: $(printf '%q' "$want_err")" \
+            "stderr got:  $(printf '%q' "$got_err")"
+    fi
+}
+
+check_bash() {
+    local name=$1 input=$2
+    should_run "$name" || return 0
+
+    printf '%s\n' "$input" >"$SCRATCH/in"
+    fresh_workdir
+    run_capture "$BASH_BIN" --norc
+    local bash_out bash_status=$RUN_STATUS
+    bash_out=$(cat "$SCRATCH/out")
+
+    fresh_workdir
+    # shellcheck disable=SC2086
+    run_capture $MYSH_WRAP "$MYSH_BIN"
+    local got_out got_err
+    got_out=$(cat "$SCRATCH/out")
+    got_err=$(cat "$SCRATCH/err")
+
+    if [ "$got_out" == "$bash_out" ] && [ "$RUN_STATUS" == "$bash_status" ]; then
+        pass=$((pass + 1))
+    else
+        report_failure "$name (vs bash)" "$input" \
+            "stdout bash: $(printf '%q' "$bash_out")" \
+            "stdout mysh: $(printf '%q' "$got_out")" \
+            "status bash: $bash_status  mysh: $RUN_STATUS" \
+            "stderr mysh: $(printf '%q' "$got_err")"
+    fi
+}
+
+# ---------------------------------------------------------------- stage 0
+check "stage0: empty input exits 0" "" ""
+
+echo "e2e: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
