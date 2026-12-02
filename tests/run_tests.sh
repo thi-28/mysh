@@ -66,7 +66,7 @@ fresh_workdir() {
     rm -rf "$WORK"
     mkdir -p "$WORK"
     if [ -d "$ROOT/tests/fixtures" ]; then
-        cp -R "$ROOT/tests/fixtures/." "$WORK/"
+        cp -Rp "$ROOT/tests/fixtures/." "$WORK/"
     fi
 }
 
@@ -164,26 +164,48 @@ check_bash() {
 check "stage0: empty input exits 0" "" ""
 
 # ---------------------------------------------------------------- stage 1
-# Until stage 3 the REPL prints each line's tokens instead of running it,
-# one per line, with words in [brackets].
-check "stage1: no prompt when stdin is not a tty" "hello" "[hello]"
-check "stage1: reads several lines" $'one\ntwo\nthree' $'[one]\n[two]\n[three]'
-check "stage1: blank and space-only lines ignored" $'\n   \n\t\na\n\n' "[a]"
-check "stage1: exit stops reading" $'a\nexit\nb' "[a]"
-check "stage1: exit with surrounding spaces" $'  exit  \nb' ""
-check "stage1: exitx is not exit" $'exitx\nexit' "[exitx]"
-NO_EOL=1 check "stage1: last line without newline" $'a\nb' $'[a]\n[b]'
+check "stage1: no prompt when stdin is not a tty" "echo hello" "hello"
+check "stage1: reads several lines" $'echo one\necho two\necho three' $'one\ntwo\nthree'
+check "stage1: blank and space-only lines ignored" $'\n   \n\t\necho a\n\n' "a"
+check "stage1: exit stops reading" $'echo a\nexit\necho b' "a"
+check "stage1: exit with surrounding spaces" $'  exit  \necho b' ""
+check "stage1: exitx is not exit" $'exitx\nexit' "" 127 "mysh: exitx: command not found"
+NO_EOL=1 check "stage1: last line without newline" $'echo a\necho b' $'a\nb'
 NO_EOL=1 check "stage1: completely empty stdin" "" ""
 LONG=$(printf 'x%.0s' $(seq 1 5000))
-check "stage1: long line" "$LONG" "[$LONG]"
+check "stage1: long line" "echo $LONG" "$LONG"
 
 # ---------------------------------------------------------------- stage 2
-check "stage2: operators split without spaces" "ls|wc" $'[ls]\n|\n[wc]'
-check "stage2: adjacent quotes join" "\"a\"'b'c" "[abc]"
+check "stage2: quotes are removed before exec" "echo 'a  b' \"c\"d" "a  b cd"
+check "stage2: adjacent quotes join" "echo \"a\"'b'c" "abc"
 check "stage2: unterminated quote is a syntax error, not a crash" \
-    $'echo "oops\nafter' "[after]" 0 "mysh: syntax error: unterminated double quote"
+    $'echo "oops\necho after' "after" 0 "mysh: syntax error: unterminated double quote"
 check "stage2: syntax error on last line sets status 2" \
     "echo 'oops" "" 2 "mysh: syntax error: unterminated single quote"
+
+# ---------------------------------------------------------------- stage 3
+check_bash "stage3: echo hello world" "echo hello world"
+check_bash "stage3: ls -l" "ls -l"
+check_bash "stage3: arguments with spaces" "printf '<%s>\\n' 'a b' c ''"
+check "stage3: command not found" "nonexistent_cmd_xyz" "" 127 \
+    "mysh: nonexistent_cmd_xyz: command not found"
+check_bash "stage3: command not found status matches bash" "nonexistent_cmd_xyz"
+check "stage3: missing path" "./nope" "" 127 "mysh: ./nope: No such file or directory"
+check_bash "stage3: missing path status matches bash" "./nope"
+check "stage3: not executable" "./not_executable.sh" "" 126 \
+    "mysh: ./not_executable.sh: Permission denied"
+check_bash "stage3: not executable status matches bash" "./not_executable.sh"
+check "stage3: directory is not executable" "./subdir" "" 126 "*"
+check "stage3: empty command name" "''" "" 127 "mysh: : command not found"
+check_bash "stage3: exit code of last command" "sh -c 'exit 42'"
+check_bash "stage3: false" "false"
+check_bash "stage3: status is from the last command only" $'false\ntrue'
+check_bash "stage3: killed by signal is 128+N" "sh -c 'kill -TERM \$\$'"
+check "stage3: killed by SIGKILL is 137" "sh -c 'kill -KILL \$\$'" "" 137
+check_bash "stage3: shell keeps going after failures" $'nope1\nfalse\necho still here'
+check_bash "stage3: absolute path" "/bin/echo abs"
+check_bash "stage3: a child reading stdin gets the rest of the script" $'cat\necho never runs'
+check "stage3: pipes not supported yet" "ls | wc" "" 2 "mysh: \`|' is not supported yet"
 
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
