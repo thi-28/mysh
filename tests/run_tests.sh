@@ -13,6 +13,8 @@
 #   check_bash NAME INPUT
 #              run INPUT through mysh and bash, compare stdout and status.
 #
+# Prefix a call with NO_EOL=1 to send INPUT without a trailing newline.
+#
 # Environment:
 #   MYSH          path to the binary under test (default ./mysh)
 #   MYSH_WRAP     command prefix, e.g. "valgrind --error-exitcode=99"
@@ -50,6 +52,14 @@ fail=0
 
 should_run() {
     [ -z "$FILTER" ] || [[ "$1" == *"$FILTER"* ]]
+}
+
+write_input() {
+    if [ "${NO_EOL:-0}" = 1 ]; then
+        printf '%s' "$1" >"$SCRATCH/in"
+    else
+        printf '%s\n' "$1" >"$SCRATCH/in"
+    fi
 }
 
 fresh_workdir() {
@@ -102,7 +112,7 @@ check() {
     should_run "$name" || return 0
 
     fresh_workdir
-    printf '%s\n' "$input" >"$SCRATCH/in"
+    write_input "$input"
     # shellcheck disable=SC2086  # MYSH_WRAP is intentionally word-split
     run_capture $MYSH_WRAP "$MYSH_BIN"
     local got_out got_err
@@ -126,7 +136,7 @@ check_bash() {
     local name=$1 input=$2
     should_run "$name" || return 0
 
-    printf '%s\n' "$input" >"$SCRATCH/in"
+    write_input "$input"
     fresh_workdir
     run_capture "$BASH_BIN" --norc
     local bash_out bash_status=$RUN_STATUS
@@ -152,6 +162,18 @@ check_bash() {
 
 # ---------------------------------------------------------------- stage 0
 check "stage0: empty input exits 0" "" ""
+
+# ---------------------------------------------------------------- stage 1
+# Until stage 3 the REPL echoes each line back instead of running it.
+check "stage1: no prompt when stdin is not a tty" "hello" "hello"
+check "stage1: reads several lines" $'one\ntwo\nthree' $'one\ntwo\nthree'
+check "stage1: blank and space-only lines ignored" $'\n   \n\t\na\n\n' "a"
+check "stage1: exit stops reading" $'a\nexit\nb' "a"
+check "stage1: exit with surrounding spaces" $'  exit  \nb' ""
+check "stage1: exitx is not exit" $'exitx\nexit' "exitx"
+NO_EOL=1 check "stage1: last line without newline" $'a\nb' $'a\nb'
+NO_EOL=1 check "stage1: completely empty stdin" "" ""
+check "stage1: long line" "$(printf 'x%.0s' $(seq 1 5000))" "$(printf 'x%.0s' $(seq 1 5000))"
 
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
