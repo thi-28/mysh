@@ -1,4 +1,7 @@
 #include "shell.h"
+#include "exec.h"
+#include "parser.h"
+#include "status.h"
 #include "tokenizer.h"
 #include "util.h"
 
@@ -36,41 +39,43 @@ static bool read_line(char **buf, size_t *cap)
     return true;
 }
 
-static bool is_blank(const char *s)
+/* Stage 3: `exit` is recognised by name; real built-ins arrive in stage 4. */
+static bool is_exit(const command *cmd)
 {
-    return s[strspn(s, " \t")] == '\0';
-}
-
-/* Stage 1 only: recognise a line that is exactly "exit" (spaces allowed). */
-static bool is_exit_command(const char *s)
-{
-    s += strspn(s, " \t");
-    if (strncmp(s, "exit", 4) != 0)
-        return false;
-    return is_blank(s + 4);
+    return strcmp(cmd->argv[0], "exit") == 0;
 }
 
 /*
- * Stage 2 placeholder: print the tokens, one per line. Words are shown in
- * [brackets] so empty words and spaces are visible. Replaced in stage 3.
- * Returns the line's status: 0, or 2 for a syntax error (like bash).
+ * Tokenize, parse and run one line. Updates last_status.
+ * Returns false when the shell should stop (the `exit` command).
  */
-static int process_line(const char *line)
+static bool process_line(const char *line)
 {
     token_list tokens;
-    tokenize_result r = tokenize(line, &tokens);
-    if (r != TOKENIZE_OK) {
-        report_error("%s", tokenize_strerror(r));
-        return 2;
+    tokenize_result tr = tokenize(line, &tokens);
+    if (tr != TOKENIZE_OK) {
+        report_error("%s", tokenize_strerror(tr));
+        last_status = 2; /* bash uses 2 for syntax errors */
+        return true;
     }
-    for (size_t i = 0; i < tokens.count; i++) {
-        if (tokens.items[i].type == TOK_WORD)
-            printf("[%s]\n", tokens.items[i].text);
-        else
-            printf("%s\n", token_type_str(tokens.items[i].type));
-    }
+
+    command cmd;
+    parse_error err;
+    parse_result pr = parse_command(&tokens, &cmd, &err);
     token_list_free(&tokens);
-    return 0;
+    if (pr == PARSE_ERROR) {
+        report_error("%s", err.message);
+        last_status = 2;
+        return true;
+    }
+    if (pr == PARSE_EMPTY)
+        return true;
+
+    bool keep_going = !is_exit(&cmd);
+    if (keep_going)
+        last_status = exec_command(&cmd);
+    command_free(&cmd);
+    return keep_going;
 }
 
 int shell_run(void)
@@ -79,7 +84,18 @@ int shell_run(void)
     bool interactive = isatty(STDIN_FILENO);
     char *line = NULL;
     size_t cap = 0;
-    int status = 0;
+
+    /*
+     * When reading a script, read it unbuffered (one byte per read), like
+     * bash. Children share fd 0 and its file offset with the shell. With a
+     * stdio buffer, the shell would have read ahead past lines it hasn't run
+     * yet, so a child reading stdin (`cat` in a script) would miss them, and a
+     * child that runs libc's exit cleanup would seek fd 0 back and make the
+     * shell re-run lines. Unbuffered, the offset is always exactly at the next
+     * line. A terminal already delivers one line per read, so it is left alone.
+     */
+    if (!interactive && setvbuf(stdin, NULL, _IONBF, 0) != 0)
+        report_errno("setvbuf");
 
     for (;;) {
         if (interactive)
@@ -89,13 +105,10 @@ int shell_run(void)
                 fputc('\n', stderr); /* leave the terminal on a fresh line after ^D */
             break;
         }
-        if (is_blank(line))
-            continue;
-        if (is_exit_command(line))
+        if (!process_line(line))
             break;
-        status = process_line(line);
     }
 
     free(line);
-    return status;
+    return last_status;
 }
