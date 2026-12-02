@@ -1,4 +1,5 @@
 #include "shell.h"
+#include "tokenizer.h"
 #include "util.h"
 
 #include <stdbool.h>
@@ -49,12 +50,36 @@ static bool is_exit_command(const char *s)
     return is_blank(s + 4);
 }
 
+/*
+ * Stage 2 placeholder: print the tokens, one per line. Words are shown in
+ * [brackets] so empty words and spaces are visible. Replaced in stage 3.
+ * Returns the line's status: 0, or 2 for a syntax error (like bash).
+ */
+static int process_line(const char *line)
+{
+    token_list tokens;
+    tokenize_result r = tokenize(line, &tokens);
+    if (r != TOKENIZE_OK) {
+        report_error("%s", tokenize_strerror(r));
+        return 2;
+    }
+    for (size_t i = 0; i < tokens.count; i++) {
+        if (tokens.items[i].type == TOK_WORD)
+            printf("[%s]\n", tokens.items[i].text);
+        else
+            printf("%s\n", token_type_str(tokens.items[i].type));
+    }
+    token_list_free(&tokens);
+    return 0;
+}
+
 int shell_run(void)
 {
     /* No prompt when reading a script or a pipe: it would pollute output. */
     bool interactive = isatty(STDIN_FILENO);
     char *line = NULL;
     size_t cap = 0;
+    int status = 0;
 
     for (;;) {
         if (interactive)
@@ -68,10 +93,9 @@ int shell_run(void)
             continue;
         if (is_exit_command(line))
             break;
-        /* Stage 1 placeholder: echo the line back. Replaced in stage 3. */
-        printf("%s\n", line);
+        status = process_line(line);
     }
 
     free(line);
-    return 0;
+    return status;
 }
