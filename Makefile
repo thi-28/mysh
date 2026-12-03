@@ -1,10 +1,12 @@
 # mysh Makefile
 #
 #   make          build ./mysh
-#   make test     unit tests (tests/test_*.c), end-to-end tests (tests/run_tests.sh)
-#                 and interactive tests on a pseudo-terminal (tests/run_pty_tests.py)
+#   make test     unit tests (tests/test_*.c), end-to-end tests (tests/run_tests.sh),
+#                 interactive tests on a pseudo-terminal (tests/run_pty_tests.py)
+#                 and the bash comparison (tests/compare_with_bash.sh)
 #   make asan     rebuild everything with AddressSanitizer + UBSan and run the tests
 #   make valgrind run the tests with every mysh process under Valgrind (Linux only)
+#   make compare  run tests/compare_with_bash.sh and print the score
 #   make clean    remove build output
 #
 # BUILD, BIN and SAN are overridable so `asan` can reuse the same rules with
@@ -32,7 +34,7 @@ FDCHECK   := build/tools/fdcheck
 # Runs the e2e tests with SIGPIPE at its default (CI runners ignore it).
 SIGDFL    := build/tools/sigdfl
 
-.PHONY: all test unit e2e asan valgrind clean
+.PHONY: all test unit e2e compare asan valgrind clean
 
 all: $(BIN)
 
@@ -55,7 +57,7 @@ build/tools/%: tests/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic -o $@ $<
 
-test: unit e2e
+test: unit e2e compare
 
 unit: $(UNIT_BINS)
 	@for t in $(UNIT_BINS); do ./$$t || exit 1; done
@@ -67,6 +69,9 @@ PTY_TESTS := if command -v python3 >/dev/null 2>&1; then tests/run_pty_tests.py;
 e2e: $(BIN) $(FDCHECK) $(SIGDFL)
 	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" $(SIGDFL) tests/run_tests.sh
 	@export MYSH=./$(BIN); $(PTY_TESTS)
+
+compare: $(BIN) $(SIGDFL)
+	@MYSH=./$(BIN) $(SIGDFL) tests/compare_with_bash.sh
 
 asan:
 	$(MAKE) test BUILD=build/asan BIN=mysh-asan SAN="$(SANITIZERS)"
