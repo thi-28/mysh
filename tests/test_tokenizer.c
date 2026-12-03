@@ -183,6 +183,22 @@ static void test_operator_text_is_null(void)
     CHECK(t.count == 0 && t.items == NULL);
 }
 
+static void test_source_offsets(void)
+{
+    token_list t;
+    const char *line = "  echo 'a b'|wc  &";
+    CHECK(tokenize(line, &t) == TOKENIZE_OK);
+    CHECK(t.count == 5);
+    CHECK_STR(t.source, line);
+    CHECK(t.items[0].start == 2 && t.items[0].end == 6);  /* echo */
+    CHECK(t.items[1].start == 7 && t.items[1].end == 12); /* 'a b' with quotes */
+    CHECK(t.items[2].start == 12 && t.items[2].end == 13); /* | */
+    CHECK(t.items[3].start == 13 && t.items[3].end == 15); /* wc */
+    CHECK(t.items[4].start == 17 && t.items[4].end == 18); /* & */
+    token_list_free(&t);
+    CHECK(t.source == NULL);
+}
+
 int main(void)
 {
     RUN_TEST(test_empty_input);
@@ -233,5 +249,6 @@ int main(void)
     RUN_TEST(test_quoted_flag);
     RUN_TEST(test_token_type_str);
     RUN_TEST(test_operator_text_is_null);
+    RUN_TEST(test_source_offsets);
     return test_summary("tokenizer");
 }

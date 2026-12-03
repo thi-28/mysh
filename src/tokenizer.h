@@ -47,12 +47,14 @@ typedef enum {
 typedef struct {
     token_type type;
     word word; /* WORD only. For operators word.text and word.quote are NULL. */
+    size_t start, end; /* where it was in the line: source[start..end) */
 } token;
 
 typedef struct {
     token *items;
     size_t count;
     size_t cap;
+    char *source; /* copy of the line, so the parser can keep a command's text */
 } token_list;
 
 typedef enum {

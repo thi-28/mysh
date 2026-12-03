@@ -48,7 +48,7 @@ static size_t match_operator(const char *s, token_type *type)
     return 0;
 }
 
-static void push_token(token_list *list, token_type type, word w)
+static void push_token(token_list *list, token_type type, word w, size_t start, size_t end)
 {
     if (list->count == list->cap) {
         list->cap = list->cap ? list->cap * 2 : 8;
@@ -56,6 +56,8 @@ static void push_token(token_list *list, token_type type, word w)
     }
     list->items[list->count].type = type;
     list->items[list->count].word = w;
+    list->items[list->count].start = start;
+    list->items[list->count].end = end;
     list->count++;
 }
 
@@ -155,6 +157,7 @@ tokenize_result tokenize(const char *line, token_list *out)
 {
     out->items = NULL;
     out->count = out->cap = 0;
+    out->source = xstrdup(line);
 
     const char *p = line;
     for (;;) {
@@ -167,19 +170,20 @@ tokenize_result tokenize(const char *line, token_list *out)
         size_t len = match_operator(p, &type);
         if (len > 0) {
             word none = {NULL, NULL, false};
-            push_token(out, type, none);
+            push_token(out, type, none, (size_t)(p - line), (size_t)(p - line) + len);
             p += len;
             continue;
         }
 
         word_builder wb = {STRBUF_INIT, STRBUF_INIT, false};
+        size_t start = (size_t)(p - line);
         tokenize_result r = read_word(&p, &wb);
         if (r != TOKENIZE_OK) {
             wb_free(&wb);
             token_list_free(out);
             return r;
         }
-        push_token(out, TOK_WORD, wb_take(&wb));
+        push_token(out, TOK_WORD, wb_take(&wb), start, (size_t)(p - line));
     }
 }
 
@@ -188,7 +192,9 @@ void token_list_free(token_list *list)
     for (size_t i = 0; i < list->count; i++)
         word_free(&list->items[i].word);
     free(list->items);
+    free(list->source);
     list->items = NULL;
+    list->source = NULL;
     list->count = list->cap = 0;
 }
 
