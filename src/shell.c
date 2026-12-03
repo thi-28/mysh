@@ -1,5 +1,6 @@
 #include "shell.h"
 #include "exec.h"
+#include "jobs.h"
 #include "parser.h"
 #include "signals.h"
 #include "status.h"
@@ -102,13 +103,18 @@ int shell_run(void)
      */
     if (setvbuf(stdin, NULL, _IONBF, 0) != 0)
         report_errno("setvbuf");
-    if (interactive && !signals_init_interactive())
+    if (!jobs_init(interactive))
         return 1;
 
     for (;;) {
         signals_clear_interrupt();
-        if (interactive)
+        /* Collect background jobs that changed state; tell the user about
+         * finished ones just before the prompt, as bash does. */
+        jobs_reap();
+        if (interactive) {
+            jobs_notify();
             print_prompt();
+        }
         read_result r = read_line(&line, &cap);
         if (r == READ_EOF) {
             if (interactive)
@@ -128,5 +134,6 @@ int shell_run(void)
     }
 
     free(line);
+    jobs_shutdown();
     return last_status;
 }

@@ -102,7 +102,6 @@ static void test_operator_not_supported_yet(void)
 {
     CHECK_PARSE_ERROR("ls && wc", "`&&' is not supported yet");
     CHECK_PARSE_ERROR("ls||wc", "`||' is not supported yet");
-    CHECK_PARSE_ERROR("ls; sleep 1 &", "`&' is not supported yet");
 }
 
 static void test_redirects(void)
@@ -216,6 +215,59 @@ static void test_pipe_syntax_errors(void)
     CHECK_PARSE_ERROR("ls; | wc", "syntax error near unexpected token `|'");
 }
 
+static void test_background(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("sleep 30 & echo hi", &list, &err) == PARSE_OK);
+    CHECK(list.npipelines == 2);
+    CHECK(list.pipelines[0].background);
+    CHECK(!list.pipelines[1].background);
+    CHECK_STR(list.pipelines[0].text, "sleep 30");
+    CHECK_STR(list.pipelines[1].text, "echo hi");
+    command_list_free(&list);
+}
+
+static void test_trailing_ampersand(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("a | b &", &list, &err) == PARSE_OK);
+    CHECK(list.npipelines == 1);
+    CHECK(list.pipelines[0].background);
+    CHECK(list.pipelines[0].ncmds == 2);
+    CHECK_STR(list.pipelines[0].text, "a | b");
+    command_list_free(&list);
+}
+
+static void test_mixed_separators(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("a & b; c&d", &list, &err) == PARSE_OK);
+    CHECK(list.npipelines == 4);
+    CHECK(list.pipelines[0].background && !list.pipelines[1].background);
+    CHECK(list.pipelines[2].background && !list.pipelines[3].background);
+    command_list_free(&list);
+}
+
+static void test_text_is_as_typed(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("  echo 'a  b' > \"o f\"|wc   ;", &list, &err) == PARSE_OK);
+    CHECK_STR(list.pipelines[0].text, "echo 'a  b' > \"o f\"|wc");
+    command_list_free(&list);
+}
+
+static void test_ampersand_errors(void)
+{
+    CHECK_PARSE_ERROR("&", "syntax error near unexpected token `&'");
+    CHECK_PARSE_ERROR("sleep 1 & ;", "syntax error near unexpected token `;'");
+    CHECK_PARSE_ERROR("a && b", "`&&' is not supported yet");
+    CHECK_PARSE_ERROR("a & & b", "syntax error near unexpected token `&'");
+}
+
 int main(void)
 {
     RUN_TEST(test_empty_line);
@@ -237,5 +289,10 @@ int main(void)
     RUN_TEST(test_pipelines_in_a_list);
     RUN_TEST(test_redirects_inside_pipeline);
     RUN_TEST(test_pipe_syntax_errors);
+    RUN_TEST(test_background);
+    RUN_TEST(test_trailing_ampersand);
+    RUN_TEST(test_mixed_separators);
+    RUN_TEST(test_text_is_as_typed);
+    RUN_TEST(test_ampersand_errors);
     return test_summary("parser");
 }

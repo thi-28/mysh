@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* Parser state: the tokens and a cursor. */
 typedef struct {
@@ -109,7 +110,7 @@ static bool parse_command(parser *p, command *cmd)
         return true;
 
     const token *t = peek(p);
-    if (t != NULL && t->type != TOK_SEMI && t->type != TOK_PIPE)
+    if (t != NULL && (t->type == TOK_AND_IF || t->type == TOK_OR_IF))
         snprintf(p->err->message, sizeof p->err->message,
                  "`%s' is not supported yet", token_type_str(t->type));
     else
@@ -122,8 +123,10 @@ static void pipeline_free(pipeline *pl)
     for (size_t i = 0; i < pl->ncmds; i++)
         command_free(&pl->cmds[i]);
     free(pl->cmds);
+    free(pl->text);
     pl->cmds = NULL;
     pl->ncmds = 0;
+    pl->text = NULL;
 }
 
 static void pipeline_append(pipeline *pl, command cmd)
@@ -132,11 +135,26 @@ static void pipeline_append(pipeline *pl, command cmd)
     pl->cmds[pl->ncmds++] = cmd;
 }
 
+/* The source text from token `first` to the token before the cursor. */
+static char *source_text(const parser *p, size_t first)
+{
+    const token_list *t = p->tokens;
+    size_t start = t->items[first].start;
+    size_t end = t->items[p->pos - 1].end;
+    char *text = xmalloc(end - start + 1);
+    memcpy(text, t->source + start, end - start);
+    text[end - start] = '\0';
+    return text;
+}
+
 /* pipeline ::= command { '|' command } */
 static bool parse_pipeline(parser *p, pipeline *pl)
 {
     pl->cmds = NULL;
     pl->ncmds = 0;
+    pl->background = false;
+    pl->text = NULL;
+    size_t first = p->pos;
     for (;;) {
         command cmd;
         if (!parse_command(p, &cmd)) {
@@ -144,8 +162,10 @@ static bool parse_pipeline(parser *p, pipeline *pl)
             return false;
         }
         pipeline_append(pl, cmd);
-        if (!at_type(p, TOK_PIPE))
+        if (!at_type(p, TOK_PIPE)) {
+            pl->text = source_text(p, first);
             return true;
+        }
         p->pos++; /* consume '|': a command must follow */
     }
 }
@@ -157,25 +177,27 @@ static void list_append(command_list *list, pipeline pl)
     list->pipelines[list->npipelines++] = pl;
 }
 
-/* list ::= pipeline { ';' pipeline } [ ';' ] */
+/* list ::= pipeline { sep pipeline } [ sep ];  sep ::= ';' | '&' */
 static bool parse_list(parser *p, command_list *list)
 {
     for (;;) {
         pipeline pl;
         if (!parse_pipeline(p, &pl))
             return false;
+        if (at_type(p, TOK_AMP))
+            pl.background = true;
         list_append(list, pl);
 
         if (peek(p) == NULL)
             return true;
-        if (!at_type(p, TOK_SEMI)) {
+        if (!at_type(p, TOK_SEMI) && !at_type(p, TOK_AMP)) {
             snprintf(p->err->message, sizeof p->err->message,
                      "`%s' is not supported yet", token_type_str(peek(p)->type));
             return false;
         }
-        p->pos++; /* consume ';' */
+        p->pos++; /* consume ';' or '&' */
         if (peek(p) == NULL)
-            return true; /* trailing ';' is allowed */
+            return true; /* a trailing ';' or '&' is allowed */
     }
 }
 

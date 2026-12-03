@@ -346,5 +346,29 @@ check_bash "stage7: script passes SIGINT disposition on" "sh -c 'kill -INT \$\$'
 check_bash "stage7: script passes SIGQUIT disposition on" "sh -c 'kill -QUIT \$\$'; echo \$?"
 check_bash "stage7: SIGTERM still kills a child" "sh -c 'kill -TERM \$\$'; echo \$?"
 
+# ---------------------------------------------------------------- stage 8
+# Job control itself (process groups, Ctrl-Z, fg, bg) needs a terminal and
+# is tested in tests/run_pty_tests.py. A script still has `&` and `jobs`.
+check_bash "stage8: jobs lists background jobs" $'sleep 1 &\nsleep 1 & sleep 1 &\njobs'
+check_bash "stage8: a finished job is shown once" $'true &\nsleep 0.3\njobs\njobs'
+check_bash "stage8: Exit N for a failed job" $'false &\nsleep 0.3\njobs'
+check_bash "stage8: \$? after & is 0" 'false & echo $?'
+check_bash "stage8: job numbers restart when the table empties" \
+    $'true &\nsleep 0.3\njobs\ntrue &\nsleep 0.3\njobs'
+check_bash "stage8: background output arrives" $'echo hi &\nsleep 0.3'
+check_bash "stage8: background pipeline" $'echo abc | tr a-z A-Z &\nsleep 0.3; jobs'
+check_bash "stage8: job text is shown as typed" $'sleep \'1\'  &\njobs'
+check_bash "stage8: & then more commands on the line" $'sleep 1 & echo next; jobs'
+check_bash "stage8: background job reads /dev/null, not the script" \
+    $'cat &\nsleep 0.3\necho next'
+check_bash "stage8: background built-in runs in a child" $'cd / &\nsleep 0.2; pwd'
+check "stage8: fg without job control" "fg" "" 1 "mysh: fg: no job control"
+check "stage8: bg without job control" "bg" "" 1 "mysh: bg: no job control"
+check "stage8: & alone is a syntax error" "&" "" 2 \
+    "mysh: syntax error near unexpected token \`&'"
+check "stage8: & ; is a syntax error" "sleep 1 & ;" "" 2 \
+    "mysh: syntax error near unexpected token \`;'"
+check "stage8: background job sees only 0 1 2" $'$FDCHECK &\nsleep 0.3' "0 1 2"
+
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

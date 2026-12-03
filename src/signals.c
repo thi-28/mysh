@@ -22,7 +22,9 @@ static volatile sig_atomic_t interrupted = 0;
  * child, and the mask used while waiting for input. Written once at
  * startup; they describe the process as a whole, like the job table.
  */
-static struct sigaction saved_int, saved_quit;
+static const int shell_signals[] = {SIGINT, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU};
+#define NSHELL_SIGNALS (sizeof shell_signals / sizeof shell_signals[0])
+static struct sigaction saved_actions[NSHELL_SIGNALS]; /* same order */
 static sigset_t saved_mask; /* the mask the shell started with */
 static sigset_t wait_mask;  /* saved_mask without SIGINT: used inside pselect */
 static bool installed = false;
@@ -65,10 +67,17 @@ bool signals_init_interactive(void)
 {
     if (!block_sigint())
         return false;
-    if (!set_action(SIGINT, on_sigint, &saved_int))
-        return false;
-    if (!set_action(SIGQUIT, SIG_IGN, &saved_quit))
-        return false;
+    /*
+     * SIGINT: caught. SIGQUIT: ignored. SIGTSTP (Ctrl-Z): ignored, or the
+     * shell itself would stop. SIGTTIN/SIGTTOU: sent to a process that reads
+     * from / changes the terminal while it isn't the foreground group; the
+     * shell does that on purpose with tcsetpgrp, so it must ignore them.
+     */
+    for (size_t i = 0; i < NSHELL_SIGNALS; i++) {
+        int sig = shell_signals[i];
+        if (!set_action(sig, sig == SIGINT ? on_sigint : SIG_IGN, &saved_actions[i]))
+            return false;
+    }
     installed = true;
     return true;
 }
@@ -79,15 +88,15 @@ void signals_restore_for_child(void)
         return;
     /*
      * A caught signal would be reset to the default by exec anyway, but an
-     * ignored one (SIGQUIT) stays ignored across exec, and built-ins in a
-     * pipeline never exec at all. So restore both explicitly, and only then
-     * unblock SIGINT: a Ctrl-C that arrived since fork is delivered now,
-     * with the original disposition, instead of hitting our handler.
+     * ignored one (SIGQUIT, SIGTSTP, ...) stays ignored across exec, and
+     * built-ins in a pipeline never exec at all. So restore them all
+     * explicitly, and only then unblock SIGINT: a Ctrl-C that arrived since
+     * fork is delivered now, with the original disposition, instead of
+     * hitting our handler.
      */
-    if (sigaction(SIGINT, &saved_int, NULL) < 0)
-        report_errno("sigaction");
-    if (sigaction(SIGQUIT, &saved_quit, NULL) < 0)
-        report_errno("sigaction");
+    for (size_t i = 0; i < NSHELL_SIGNALS; i++)
+        if (sigaction(shell_signals[i], &saved_actions[i], NULL) < 0)
+            report_errno("sigaction");
     if (sigprocmask(SIG_SETMASK, &saved_mask, NULL) < 0)
         report_errno("sigprocmask");
 }
@@ -136,4 +145,19 @@ bool signals_interrupted(void)
 void signals_clear_interrupt(void)
 {
     interrupted = 0;
+}
+
+void signals_set_interrupt(void)
+{
+    interrupted = 1;
+}
+
+void signals_ignore_interrupts(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = SIG_IGN;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGINT, &sa, NULL) < 0 || sigaction(SIGQUIT, &sa, NULL) < 0)
+        report_errno("sigaction");
 }

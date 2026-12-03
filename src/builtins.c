@@ -1,4 +1,5 @@
 #include "builtins.h"
+#include "jobs.h"
 #include "status.h"
 #include "util.h"
 
@@ -303,6 +304,9 @@ static const struct {
     {"exit", builtin_exit},
     {"export", builtin_export},
     {"unset", builtin_unset},
+    {"jobs", builtin_jobs},
+    {"fg", builtin_fg},
+    {"bg", builtin_bg},
 };
 
 builtin_fn builtin_lookup(const char *name)

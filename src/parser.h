@@ -3,7 +3,8 @@
  *
  * Grammar so far (recursive descent, one function per rule):
  *
- *     list     ::= pipeline { ';' pipeline } [ ';' ]
+ *     list     ::= pipeline { sep pipeline } [ sep ]
+ *     sep      ::= ';' | '&'          ('&' runs the pipeline before it in the background)
  *     pipeline ::= command { '|' command }
  *     command  ::= element { element }
  *     element  ::= WORD | redirect
@@ -17,6 +18,7 @@
 
 #include "tokenizer.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 typedef enum {
@@ -42,6 +44,8 @@ typedef struct {
 typedef struct {
     command *cmds;
     size_t ncmds;
+    bool background; /* followed by '&' */
+    char *text;      /* as typed, without the '&': shown by `jobs` */
 } pipeline;
 
 typedef struct {

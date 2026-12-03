@@ -1,6 +1,7 @@
 #include "builtins.h"
 #include "exec.h"
 #include "expand.h"
+#include "jobs.h"
 #include "redirect.h"
 #include "signals.h"
 #include "status.h"
@@ -12,7 +13,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #define NO_FD (-1) /* "no pipe on this side" */
@@ -50,41 +50,6 @@ static _Noreturn void exec_child(char **argv, const command *cmd)
 }
 
 /*
- * Wait for one child, retrying on EINTR. Ctrl-C reaches the shell too (it
- * is in the same process group as the child), but an interactive shell
- * keeps SIGINT blocked here, so it stays pending and exec_list sees it
- * once the command is done. Any other caught signal would interrupt the
- * wait; the child is still running, so just wait again.
- */
-static int wait_for_child(pid_t pid)
-{
-    int wstatus;
-    while (waitpid(pid, &wstatus, 0) < 0) {
-        if (errno != EINTR) {
-            report_errno("waitpid");
-            return 1;
-        }
-    }
-    return status_from_wait(wstatus);
-}
-
-/* fork + (redirect, execvp in the child) + waitpid. */
-static int run_external(char **argv, const command *cmd)
-{
-    flush_all();
-    pid_t pid = fork();
-    if (pid < 0) {
-        report_errno("fork");
-        return 1;
-    }
-    if (pid == 0) {
-        signals_restore_for_child();
-        exec_child(argv, cmd);
-    }
-    return wait_for_child(pid);
-}
-
-/*
  * Run a built-in (or, with builtin == NULL, nothing: `> file` alone) inside
  * the shell with the command's redirections, then put the shell's own
  * fds 0-2 back exactly as they were.
@@ -101,23 +66,6 @@ static int run_in_shell(builtin_fn builtin, char **argv, const command *cmd)
     if (apply_redirects(cmd->redirs, cmd->nredirs))
         status = builtin ? builtin(argv) : 0;
     fd_backup_restore(&backup);
-    return status;
-}
-
-/* Expand the command's words, then run it as a built-in or a program. */
-static int run_command(const command *cmd)
-{
-    size_t argc;
-    char **argv = expand_words(cmd->words, cmd->nwords, &argc);
-    int status;
-    if (argc == 0) {
-        /* No command name: only perform the redirections (creates files). */
-        status = run_in_shell(NULL, argv, cmd);
-    } else {
-        builtin_fn builtin = builtin_lookup(argv[0]);
-        status = builtin ? run_in_shell(builtin, argv, cmd) : run_external(argv, cmd);
-    }
-    argv_free(argv);
     return status;
 }
 
@@ -158,7 +106,7 @@ static void wire_child(int in_fd, const int out[2])
 }
 
 /*
- * One stage of a pipeline, in its own child process. Never returns.
+ * One stage of a job, in its own child process. Never returns.
  * Built-ins run here too (like bash, which runs them in a subshell), so
  * `cd /tmp | cat` doesn't change the shell's directory and `exit | cat`
  * doesn't end the shell. Redirections are applied after the pipes, so
@@ -179,27 +127,18 @@ static _Noreturn void run_stage(const command *cmd)
     _exit(status);
 }
 
-/* Wait for every child. The pipeline's status is the last command's. */
-static int wait_for_all(const pid_t *pids, size_t n)
-{
-    int status = 0;
-    for (size_t i = 0; i < n; i++)
-        status = wait_for_child(pids[i]);
-    return status;
-}
-
 /*
- * cmd1 | cmd2 | ... | cmdN
+ * cmd1 | cmd2 | ... | cmdN, as one job: one process group, run in the
+ * foreground or (with '&') in the background.
  *
  * Pipes are created one at a time, just before the stage that writes into
  * them is forked. After forking stage i the parent closes the write end it
  * just handed out and the read end the previous stage used, so it holds at
  * most one pipe fd between iterations and none at the end.
  */
-static int run_pipeline(const pipeline *pl)
+static int run_job(const pipeline *pl)
 {
-    pid_t *pids = xmalloc(pl->ncmds * sizeof *pids);
-    size_t started = 0;
+    job *j = job_new(pl->text);
     int prev_read = NO_FD; /* read end of the pipe from the previous stage */
     bool failed = false;
 
@@ -221,22 +160,50 @@ static int run_pipeline(const pipeline *pl)
             break;
         }
         if (pid == 0) {
-            signals_restore_for_child();
+            job_enter_child(job_pgid(j), pl->background, i == 0);
             wire_child(prev_read, out);
             run_stage(&pl->cmds[i]);
         }
-        pids[started++] = pid;
+        job_add_process(j, pid);
         close_if_open(prev_read);
         close_if_open(out[1]);
         prev_read = out[0];
     }
     close_if_open(prev_read);
 
+    if (job_pgid(j) == 0) { /* not a single process started */
+        job_free(j);
+        return 1;
+    }
     /* On failure, stages already started still run to completion (they
-     * see EOF or SIGPIPE on the half-built pipeline); reap them anyway. */
-    int status = wait_for_all(pids, started);
-    free(pids);
+     * see EOF or SIGPIPE on the half-built pipeline); wait for them anyway. */
+    int status = 0;
+    if (pl->background)
+        job_start_background(j);
+    else
+        status = job_wait_foreground(j);
     return failed ? 1 : status;
+}
+
+/*
+ * A lone foreground command. Built-ins (and lines with only redirections)
+ * run inside the shell, which `cd`, `exit` and `fg` need; anything else is
+ * a job. The words are expanded here only to decide which; the child
+ * expands them again (expansion has no side effects).
+ */
+static int run_simple(const pipeline *pl)
+{
+    const command *cmd = &pl->cmds[0];
+    size_t argc;
+    char **argv = expand_words(cmd->words, cmd->nwords, &argc);
+    builtin_fn builtin = argc > 0 ? builtin_lookup(argv[0]) : NULL;
+    int status;
+    if (argc == 0 || builtin != NULL)
+        status = run_in_shell(builtin, argv, cmd);
+    else
+        status = run_job(pl);
+    argv_free(argv);
+    return status;
 }
 
 void exec_list(const command_list *list)
@@ -246,7 +213,9 @@ void exec_list(const command_list *list)
     for (size_t i = 0; i < list->npipelines && !exit_requested && !signals_interrupted();
          i++) {
         const pipeline *pl = &list->pipelines[i];
-        /* A lone command runs built-ins in the shell itself (cd must). */
-        last_status = pl->ncmds == 1 ? run_command(&pl->cmds[0]) : run_pipeline(pl);
+        if (pl->ncmds == 1 && !pl->background)
+            last_status = run_simple(pl);
+        else
+            last_status = run_job(pl);
     }
 }

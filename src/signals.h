@@ -19,7 +19,7 @@
 
 /*
  * For an interactive shell: catch SIGINT (the handler only records it),
- * ignore SIGQUIT, and block SIGINT. The dispositions and signal mask the
+ * ignore SIGQUIT, SIGTSTP, SIGTTIN and SIGTTOU, and block SIGINT. The dispositions and signal mask the
  * shell started with are remembered for signals_restore_for_child.
  * False if a system call fails.
  */
@@ -48,5 +48,19 @@ bool signals_wait_for_input(int fd);
 bool signals_interrupted(void);
 
 void signals_clear_interrupt(void);
+
+/*
+ * Act as if Ctrl-C reached the shell. With job control, Ctrl-C goes only
+ * to the foreground job, so the shell calls this when that job was killed
+ * by SIGINT (bash does the same) to abandon the rest of the line.
+ */
+void signals_set_interrupt(void);
+
+/*
+ * In a background child when job control is off (scripts): ignore SIGINT
+ * and SIGQUIT, as POSIX requires for `cmd &`, so Ctrl-C meant for the
+ * foreground doesn't kill background jobs.
+ */
+void signals_ignore_interrupts(void);
 
 #endif

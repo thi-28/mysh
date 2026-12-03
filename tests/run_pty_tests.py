@@ -16,6 +16,7 @@ Environment (same as tests/run_tests.sh):
 Usage: tests/run_pty_tests.py [NAME_FILTER]
 """
 import os
+import re
 import pty
 import resource
 import select
@@ -35,6 +36,9 @@ SETTLE = 1.0 if os.environ.get("MYSH_WRAP") else 0.3
 CTRL_C = b"\x03"
 CTRL_BACKSLASH = b"\x1c"
 CTRL_D = b"\x04"
+CTRL_Z = b"\x1a"
+# 128 + SIGTSTP: 148 on Linux, 146 on macOS (the signal numbers differ).
+STOPPED_STATUS = 128 + signal.SIGTSTP
 
 
 class Failure(Exception):
@@ -97,6 +101,17 @@ class Session:
         """Fail unless text appeared anywhere in the output so far."""
         if text not in self.output:
             raise Failure(why)
+
+    def expect_regex(self, regex, timeout=TIMEOUT):
+        """Like expect, for a bytes regular expression; returns the match."""
+        deadline = time.monotonic() + timeout
+        while True:
+            m = re.compile(regex).search(self.output, self.pos)
+            if m:
+                self.pos = m.end()
+                return m
+            if not self._read_some(deadline):
+                raise Failure("timed out waiting for /%s/" % regex.decode())
 
     def send(self, data):
         os.write(self.fd, data)
@@ -201,11 +216,16 @@ def test_children_do_not_inherit_ignored_sigquit(s):
     s.saw(b"status 131", "child still ignores SIGQUIT")
 
 
-def test_sigint_to_the_child_alone_does_not_stop_the_line(s):
-    # Only sh gets SIGINT (not the terminal's process group), so the shell
-    # was not interrupted and runs the rest of the line.
-    s.run("sh -c 'kill -INT $$'; echo after $?")
-    s.saw(b"after 130", "expected 'after 130'")
+def test_command_killed_by_sigint_stops_the_line(s):
+    # With job control, Ctrl-C reaches only the foreground job, so the shell
+    # can't tell a real Ctrl-C from `kill -INT` aimed at the command. Like
+    # bash, it treats any foreground job killed by SIGINT as an interrupt
+    # and skips the rest of the line.
+    s.run("sh -c 'kill -INT $$'; echo RE\"\"ACHED")
+    s.run("echo status $?")
+    s.saw(b"status 130", "expected status 130")
+    if b"REACHED" in s.output:
+        raise Failure("rest of the line ran")
 
 
 def test_shell_survives_many_ctrl_c(s):
@@ -214,6 +234,111 @@ def test_shell_survives_many_ctrl_c(s):
         s.expect(PROMPT)
     s.run("echo st\"\"ill here")
     s.saw(b"still here", "shell stopped responding")
+
+
+# ------------------------------------------------------- job control (stage 8)
+
+
+def test_background_job_prints_id_then_done(s):
+    s.send(b"sleep 0.2 &\n")
+    s.expect_regex(rb"\[1\] \d+")
+    s.expect(PROMPT)
+    time.sleep(SETTLE + 0.5)
+    s.run("")  # an empty line: the notice comes before the next prompt
+    s.saw(b"[1]+  Done                    sleep 0.2", "no Done notice")
+
+
+def test_jobs_lists_running_jobs(s):
+    s.run("sleep 30 &")
+    s.run("sleep 40 &")
+    s.run("jobs")
+    s.saw(b"[1]-  Running                 sleep 30 &", "job 1 not listed")
+    s.saw(b"[2]+  Running                 sleep 40 &", "job 2 not listed")
+
+
+def test_ctrl_z_stops_then_bg_then_fg(s):
+    s.send(b"sleep 30\n")
+    time.sleep(SETTLE)
+    s.send(CTRL_Z)
+    s.expect(b"[1]+  Stopped                 sleep 30")
+    s.expect(PROMPT)
+    s.run("echo status $?")
+    s.saw(b"status %d" % STOPPED_STATUS, "expected 128+SIGTSTP")
+    s.run("bg %1")
+    s.saw(b"[1]+ sleep 30 &", "bg did not announce the job")
+    s.run("jobs")
+    s.saw(b"[1]+  Running                 sleep 30 &", "job not running after bg")
+    s.send(b"fg %1\n")
+    s.expect(b"sleep 30")
+    time.sleep(SETTLE)
+    s.send(CTRL_C)  # fg gave it the terminal, so Ctrl-C reaches it
+    s.expect(PROMPT, timeout=5)
+    s.run("echo status $?; jobs")
+    s.saw(b"status 130", "fg job was not interrupted")
+    if b"Running" in s.output[s.output.rfind(b"status 130"):]:
+        raise Failure("job still in the table")
+
+
+def test_ctrl_z_stops_a_whole_pipeline(s):
+    s.send(b"sleep 30 | cat\n")
+    time.sleep(SETTLE)
+    s.send(CTRL_Z)
+    s.expect(b"[1]+  Stopped                 sleep 30 | cat")
+    s.expect(PROMPT)
+    s.send(b"fg\n")
+    s.expect(b"sleep 30 | cat")
+    time.sleep(SETTLE)
+    s.send(CTRL_C)
+    s.expect(PROMPT, timeout=5)
+    s.run("echo status $?")
+    s.saw(b"status 130", "pipeline was not interrupted")
+
+
+def test_ctrl_c_does_not_reach_background_jobs(s):
+    # The background job is in its own process group, which isn't the
+    # terminal's foreground group, so the tty driver doesn't signal it.
+    s.run("sleep 30 &")
+    time.sleep(SETTLE)
+    s.send(CTRL_C)
+    s.expect(PROMPT)
+    time.sleep(SETTLE)  # if the job did get SIGINT, give it time to die
+    s.run("jobs")
+    s.saw(b"[1]+  Running                 sleep 30 &", "background job was killed")
+
+
+def test_ctrl_z_at_prompt_is_ignored(s):
+    s.send(CTRL_Z)
+    s.run('echo st""ill here')
+    s.saw(b"still here", "shell stopped itself")
+
+
+def test_background_job_reading_terminal_is_stopped(s):
+    # A background job that reads the terminal gets SIGTTIN and stops; fg
+    # gives it the terminal, and then it can read. (The reader is sh's
+    # `read`, which retries after EINTR; macOS cat gives up instead.)
+    s.send(b"sh -c 'read line; echo \"got $line\"' &\n")
+    s.expect(PROMPT)
+    time.sleep(SETTLE)
+    s.run("")
+    if not re.search(rb"\[1\]\+  Stopped +sh -c", s.output):
+        raise Failure("the job was not stopped by SIGTTIN")
+    s.send(b"fg\n")
+    s.expect(b"read line")
+    time.sleep(SETTLE)
+    s.send(b"typed\n")
+    s.expect(b"got typed")
+    s.expect(PROMPT)
+    s.run('echo sh""ell ok')
+    s.saw(b"shell ok", "shell did not get the terminal back")
+
+
+def test_fg_and_bg_errors(s):
+    s.run("fg")
+    s.saw(b"mysh: fg: current: no such job", "fg without jobs")
+    s.run("fg %7")
+    s.saw(b"mysh: fg: %7: no such job", "fg with a bad job number")
+    s.run("bg")
+    s.saw(b"mysh: bg: current: no such job", "bg without jobs")
 
 
 TESTS = [obj for name, obj in sorted(globals().items()) if name.startswith("test_")]
