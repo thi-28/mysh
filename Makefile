@@ -7,6 +7,7 @@
 #   make asan     rebuild everything with AddressSanitizer + UBSan and run the tests
 #   make valgrind run the tests with every mysh process under Valgrind (Linux only)
 #   make compare  run tests/compare_with_bash.sh and print the score
+#   make lint     static analysis with cppcheck (skipped if it isn't installed)
 #   make clean    remove build output
 #
 # BUILD, BIN and SAN are overridable so `asan` can reuse the same rules with
@@ -34,7 +35,7 @@ FDCHECK   := build/tools/fdcheck
 # Runs the e2e tests with SIGPIPE at its default (CI runners ignore it).
 SIGDFL    := build/tools/sigdfl
 
-.PHONY: all test unit e2e compare asan valgrind clean
+.PHONY: all test unit e2e compare asan valgrind lint clean
 
 all: $(BIN)
 
@@ -84,6 +85,17 @@ valgrind: $(BIN) $(UNIT_BINS) $(FDCHECK) $(SIGDFL)
 	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" MYSH_WRAP="$(VALGRIND)" TEST_TIMEOUT=60 \
 		$(SIGDFL) tests/run_tests.sh
 	@export MYSH=./$(BIN) MYSH_WRAP="$(VALGRIND)" TEST_TIMEOUT=60; $(PTY_TESTS)
+
+CPPCHECK_FLAGS := --std=c11 --enable=warning,style,performance,portability \
+                  --inline-suppr --quiet --error-exitcode=1 \
+                  --suppress=missingIncludeSystem $(CPPFLAGS) -Isrc
+
+lint:
+	@if command -v cppcheck >/dev/null 2>&1; then \
+		cppcheck $(CPPCHECK_FLAGS) src tests/*.c && echo "lint: cppcheck found nothing"; \
+	else \
+		echo "lint skipped: cppcheck not found"; \
+	fi
 
 clean:
 	rm -rf build mysh mysh-asan

@@ -103,7 +103,7 @@ static void test_redirects(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("sort < in > out", &list, &err) == PARSE_OK);
-    command *c = &CMD(list, 0);
+    const command *c = &CMD(list, 0);
     CHECK(c->nwords == 1);
     CHECK(c->nredirs == 2);
     CHECK(c->redirs[0].kind == REDIR_IN);
@@ -156,7 +156,7 @@ static void test_pipeline(void)
     parse_error err;
     CHECK(parse_line("cat f | grep x | wc -l", &list, &err) == PARSE_OK);
     CHECK(list.count == 1);
-    pipeline *pl = &list.items[0].pipelines[0];
+    const pipeline *pl = &list.items[0].pipelines[0];
     CHECK(pl->ncmds == 3);
     CHECK_STR(pl->cmds[0].words[0].text, "cat");
     CHECK_STR(pl->cmds[1].words[1].text, "x");
@@ -192,7 +192,7 @@ static void test_redirects_inside_pipeline(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("sort < in | uniq > out", &list, &err) == PARSE_OK);
-    pipeline *pl = &list.items[0].pipelines[0];
+    const pipeline *pl = &list.items[0].pipelines[0];
     CHECK(pl->ncmds == 2);
     CHECK(pl->cmds[0].nredirs == 1 && pl->cmds[0].redirs[0].kind == REDIR_IN);
     CHECK(pl->cmds[1].nredirs == 1 && pl->cmds[1].redirs[0].kind == REDIR_OUT);
@@ -267,7 +267,7 @@ static void test_and_or(void)
     parse_error err;
     CHECK(parse_line("false && echo no || echo yes", &list, &err) == PARSE_OK);
     CHECK(list.count == 1);
-    and_or *ao = &list.items[0];
+    const and_or *ao = &list.items[0];
     CHECK(ao->npipelines == 3);
     CHECK(ao->ops[0] == OP_FIRST);
     CHECK(ao->ops[1] == OP_AND);
@@ -294,7 +294,7 @@ static void test_precedence(void)
     parse_error err;
     CHECK(parse_line("a | b && c || d & e", &list, &err) == PARSE_OK);
     CHECK(list.count == 2);
-    and_or *ao = &list.items[0];
+    const and_or *ao = &list.items[0];
     CHECK(ao->background);
     CHECK(ao->npipelines == 3);
     CHECK(ao->pipelines[0].ncmds == 2); /* a | b stays one pipeline */
@@ -322,7 +322,7 @@ static void test_redirects_in_and_or(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("cmd > out && cat < out", &list, &err) == PARSE_OK);
-    and_or *ao = &list.items[0];
+    const and_or *ao = &list.items[0];
     CHECK(ao->pipelines[0].cmds[0].nredirs == 1);
     CHECK(ao->pipelines[1].cmds[0].redirs[0].kind == REDIR_IN);
     command_list_free(&list);
