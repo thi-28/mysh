@@ -28,6 +28,8 @@ UNIT_BINS := $(UNIT_SRCS:tests/%.c=$(BUILD)/%)
 # Always built without sanitizers: on macOS the ASan runtime keeps an extra
 # fd open in every instrumented process, which would look like a leak.
 FDCHECK   := build/tools/fdcheck
+# Runs the e2e tests with SIGPIPE at its default (CI runners ignore it).
+SIGDFL    := build/tools/sigdfl
 
 .PHONY: all test unit e2e asan valgrind clean
 
@@ -46,8 +48,9 @@ $(BUILD)/%.o: src/%.c | $(BUILD)
 $(BUILD)/test_%: tests/test_%.c tests/test.h $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc -o $@ $< $(LIB_OBJS) $(LDFLAGS)
 
-# Test helper: prints the open fds of whatever process runs it.
-$(FDCHECK): tests/fdcheck.c
+# Test helpers (fdcheck: print the open fds of whatever process runs it;
+# sigdfl: run a command with SIGPIPE reset to the default).
+build/tools/%: tests/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic -o $@ $<
 
@@ -56,8 +59,8 @@ test: unit e2e
 unit: $(UNIT_BINS)
 	@for t in $(UNIT_BINS); do ./$$t || exit 1; done
 
-e2e: $(BIN) $(FDCHECK)
-	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" tests/run_tests.sh
+e2e: $(BIN) $(FDCHECK) $(SIGDFL)
+	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" $(SIGDFL) tests/run_tests.sh
 
 asan:
 	$(MAKE) test BUILD=build/asan BIN=mysh-asan SAN="$(SANITIZERS)"
@@ -65,10 +68,10 @@ asan:
 VALGRIND := valgrind --quiet --leak-check=full --errors-for-leak-kinds=definite,indirect \
             --error-exitcode=99 --child-silent-after-fork=yes
 
-valgrind: $(BIN) $(UNIT_BINS) $(FDCHECK)
+valgrind: $(BIN) $(UNIT_BINS) $(FDCHECK) $(SIGDFL)
 	@for t in $(UNIT_BINS); do $(VALGRIND) ./$$t || exit 1; done
 	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" MYSH_WRAP="$(VALGRIND)" TEST_TIMEOUT=60 \
-		tests/run_tests.sh
+		$(SIGDFL) tests/run_tests.sh
 
 clean:
 	rm -rf build mysh mysh-asan
