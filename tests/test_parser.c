@@ -100,7 +100,8 @@ static void test_only_semicolon(void)
 
 static void test_operator_not_supported_yet(void)
 {
-    CHECK_PARSE_ERROR("ls | wc", "`|' is not supported yet");
+    CHECK_PARSE_ERROR("ls && wc", "`&&' is not supported yet");
+    CHECK_PARSE_ERROR("ls||wc", "`||' is not supported yet");
     CHECK_PARSE_ERROR("ls; sleep 1 &", "`&' is not supported yet");
 }
 
@@ -156,6 +157,65 @@ static void test_redirect_without_target(void)
     CHECK_PARSE_ERROR("cat < > f", "syntax error near unexpected token `>'");
 }
 
+static void test_pipeline(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("cat f | grep x | wc -l", &list, &err) == PARSE_OK);
+    CHECK(list.npipelines == 1);
+    pipeline *pl = &list.pipelines[0];
+    CHECK(pl->ncmds == 3);
+    CHECK_STR(pl->cmds[0].words[0].text, "cat");
+    CHECK_STR(pl->cmds[1].words[1].text, "x");
+    CHECK(pl->cmds[2].nwords == 2);
+    command_list_free(&list);
+}
+
+static void test_pipeline_without_spaces(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("echo a|tr a b", &list, &err) == PARSE_OK);
+    CHECK(list.pipelines[0].ncmds == 2);
+    CHECK(list.pipelines[0].cmds[0].nwords == 2);
+    command_list_free(&list);
+}
+
+static void test_pipelines_in_a_list(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("a | b; c; d | e | f", &list, &err) == PARSE_OK);
+    CHECK(list.npipelines == 3);
+    CHECK(list.pipelines[0].ncmds == 2);
+    CHECK(list.pipelines[1].ncmds == 1);
+    CHECK(list.pipelines[2].ncmds == 3);
+    CHECK_STR(list.pipelines[2].cmds[2].words[0].text, "f");
+    command_list_free(&list);
+}
+
+static void test_redirects_inside_pipeline(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("sort < in | uniq > out", &list, &err) == PARSE_OK);
+    pipeline *pl = &list.pipelines[0];
+    CHECK(pl->ncmds == 2);
+    CHECK(pl->cmds[0].nredirs == 1 && pl->cmds[0].redirs[0].kind == REDIR_IN);
+    CHECK(pl->cmds[1].nredirs == 1 && pl->cmds[1].redirs[0].kind == REDIR_OUT);
+    CHECK_STR(pl->cmds[1].redirs[0].target.text, "out");
+    command_list_free(&list);
+}
+
+static void test_pipe_syntax_errors(void)
+{
+    CHECK_PARSE_ERROR("| ls", "syntax error near unexpected token `|'");
+    CHECK_PARSE_ERROR("ls |", "syntax error near unexpected token `newline'");
+    CHECK_PARSE_ERROR("ls | | wc", "syntax error near unexpected token `|'");
+    CHECK_PARSE_ERROR("ls |; wc", "syntax error near unexpected token `;'");
+    CHECK_PARSE_ERROR("ls; | wc", "syntax error near unexpected token `|'");
+}
+
 int main(void)
 {
     RUN_TEST(test_empty_line);
@@ -172,5 +232,10 @@ int main(void)
     RUN_TEST(test_words_around_redirects);
     RUN_TEST(test_redirect_only);
     RUN_TEST(test_redirect_without_target);
+    RUN_TEST(test_pipeline);
+    RUN_TEST(test_pipeline_without_spaces);
+    RUN_TEST(test_pipelines_in_a_list);
+    RUN_TEST(test_redirects_inside_pipeline);
+    RUN_TEST(test_pipe_syntax_errors);
     return test_summary("parser");
 }

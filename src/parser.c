@@ -109,7 +109,7 @@ static bool parse_command(parser *p, command *cmd)
         return true;
 
     const token *t = peek(p);
-    if (t != NULL && t->type != TOK_SEMI)
+    if (t != NULL && t->type != TOK_SEMI && t->type != TOK_PIPE)
         snprintf(p->err->message, sizeof p->err->message,
                  "`%s' is not supported yet", token_type_str(t->type));
     else
@@ -132,16 +132,22 @@ static void pipeline_append(pipeline *pl, command cmd)
     pl->cmds[pl->ncmds++] = cmd;
 }
 
-/* pipeline ::= command */
+/* pipeline ::= command { '|' command } */
 static bool parse_pipeline(parser *p, pipeline *pl)
 {
     pl->cmds = NULL;
     pl->ncmds = 0;
-    command cmd;
-    if (!parse_command(p, &cmd))
-        return false;
-    pipeline_append(pl, cmd);
-    return true;
+    for (;;) {
+        command cmd;
+        if (!parse_command(p, &cmd)) {
+            pipeline_free(pl);
+            return false;
+        }
+        pipeline_append(pl, cmd);
+        if (!at_type(p, TOK_PIPE))
+            return true;
+        p->pos++; /* consume '|': a command must follow */
+    }
 }
 
 static void list_append(command_list *list, pipeline pl)

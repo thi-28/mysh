@@ -219,7 +219,7 @@ check "stage3: killed by SIGKILL is 137" "sh -c 'kill -KILL \$\$'" "" 137
 check_bash "stage3: shell keeps going after failures" $'nope1\nfalse\necho still here'
 check_bash "stage3: absolute path" "/bin/echo abs"
 check_bash "stage3: a child reading stdin gets the rest of the script" $'cat\necho never runs'
-check "stage3: pipes not supported yet" "ls | wc" "" 2 "mysh: \`|' is not supported yet"
+check "stage3: && not supported yet" "ls && wc" "" 2 "mysh: \`&&' is not supported yet"
 
 # ---------------------------------------------------------------- stage 4
 check_bash "stage4: cd /tmp; pwd" "cd /tmp; pwd"
@@ -295,6 +295,48 @@ check "stage5: no fds leak after built-in redirects" \
     $'pwd > a; cd . 2> b; export X=1 > c\n$FDCHECK' "0 1 2"
 check "stage5: redirected command sees only 0 1 2" \
     '$FDCHECK < fruits.txt > out 2> err; cat out' "0 1 2"
+
+# ---------------------------------------------------------------- stage 6
+check_bash "stage6: cat | grep | wc -l" "cat fruits.txt | grep a | wc -l"
+check_bash "stage6: yes | head -3 terminates" "yes | head -3"
+check_bash "stage6: five stages" "cat fruits.txt | sort | uniq | tr a-z A-Z | head -2"
+check_bash "stage6: no spaces around |" "echo abc|tr a-z A-Z"
+check_bash "stage6: more data than a pipe buffer holds" "yes | head -100000 | wc -l"
+check_bash "stage6: status is the last command's (fail)" 'true | false; echo $?'
+check_bash "stage6: status is the last command's (ok)" 'false | true; echo $?'
+check_bash "stage6: last command killed by a signal" "echo x | sh -c 'kill -TERM \$\$'"
+check_bash "stage6: reader exits early, writer gets SIGPIPE" 'yes | true; echo $?'
+check_bash "stage6: < on the first stage" "sort < fruits.txt | uniq -c"
+check_bash "stage6: > on the last stage" "cat fruits.txt | sort > out; cat out"
+check_bash "stage6: > in the middle wins over the pipe" 'echo hi > f | cat; echo "[$?]"; cat f'
+check_bash "stage6: 2> inside a pipeline" 'ls nope 2> err | cat; cat err'
+check_bash "stage6: stderr bypasses the pipe" 'ls nope fruits.txt 2>/dev/null | wc -l'
+check_bash "stage6: built-in feeds a pipe" "pwd | cat"
+check_bash "stage6: cd in a pipeline does not change the shell" "cd / | cat; pwd"
+check_bash "stage6: exit in a pipeline does not end the shell" 'exit 3 | cat; echo "still here $?"'
+check_bash "stage6: export in a pipeline does not stick" 'export Y=1 | cat; echo "[$Y]"'
+check_bash "stage6: variables expand in every stage" 'export W=a; echo $W | tr $W b'
+check_bash "stage6: pipelines in a ; list" "echo one | cat; echo two | cat"
+check_bash "stage6: redirect-only stage" '> made | echo x; ls made'
+check "stage6: command not found mid-pipeline" 'nosuchcmd | cat; echo $?' "0" 0 \
+    "mysh: nosuchcmd: command not found"
+check "stage6: command not found at the end" 'echo a | nosuchcmd; echo $?' "127" 0 \
+    "mysh: nosuchcmd: command not found"
+check "stage6: leading | is a syntax error" "| ls" "" 2 \
+    "mysh: syntax error near unexpected token \`|'"
+check "stage6: trailing | is a syntax error" "ls |" "" 2 \
+    "mysh: syntax error near unexpected token \`newline'"
+check "stage6: empty stage is a syntax error" "ls | | wc" "" 2 \
+    "mysh: syntax error near unexpected token \`|'"
+# Leaked pipe fds: every stage, and every command after a pipeline,
+# must see only 0 1 2. (A leaked write end would also make cat hang.)
+check "stage6: first stage sees only 0 1 2" '$FDCHECK | cat' "0 1 2"
+check "stage6: middle stage sees only 0 1 2" 'echo | $FDCHECK | cat' "0 1 2"
+check "stage6: last stage sees only 0 1 2" 'echo | true | $FDCHECK' "0 1 2"
+check "stage6: no fds leak out of a pipeline" \
+    $'yes | head -1 | cat > /dev/null; true | true | true\n$FDCHECK' "0 1 2"
+check "stage6: no fds leak with redirects in stages" \
+    '$FDCHECK < fruits.txt | cat > out 2> err; cat out' "0 1 2"
 
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

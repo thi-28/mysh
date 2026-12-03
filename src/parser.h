@@ -4,7 +4,7 @@
  * Grammar so far (recursive descent, one function per rule):
  *
  *     list     ::= pipeline { ';' pipeline } [ ';' ]
- *     pipeline ::= command
+ *     pipeline ::= command { '|' command }
  *     command  ::= element { element }
  *     element  ::= WORD | redirect
  *     redirect ::= ( '<' | '>' | '>>' | '2>' ) WORD
