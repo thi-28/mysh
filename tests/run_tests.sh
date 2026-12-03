@@ -19,6 +19,7 @@
 #   MYSH          path to the binary under test (default ./mysh)
 #   MYSH_WRAP     command prefix, e.g. "valgrind --error-exitcode=99"
 #   TEST_TIMEOUT  seconds before a hung test is killed (default 10)
+#   FDCHECK       path to the fdcheck helper (tests can run it as $FDCHECK)
 #
 # Usage: tests/run_tests.sh [NAME_FILTER]
 
@@ -44,6 +45,7 @@ WORK=$SCRATCH/work
 # A predictable environment, identical for mysh and bash.
 export HOME=$SCRATCH/home
 export LC_ALL=C
+export FDCHECK=${FDCHECK:-$ROOT/build/fdcheck}
 unset OLDPWD CDPATH
 mkdir -p "$HOME"
 

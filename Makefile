@@ -25,6 +25,9 @@ OBJS      := $(SRCS:src/%.c=$(BUILD)/%.o)
 LIB_OBJS  := $(filter-out $(BUILD)/main.o,$(OBJS))
 UNIT_SRCS := $(wildcard tests/test_*.c)
 UNIT_BINS := $(UNIT_SRCS:tests/%.c=$(BUILD)/%)
+# Always built without sanitizers: on macOS the ASan runtime keeps an extra
+# fd open in every instrumented process, which would look like a leak.
+FDCHECK   := build/tools/fdcheck
 
 .PHONY: all test unit e2e asan valgrind clean
 
@@ -43,13 +46,18 @@ $(BUILD)/%.o: src/%.c | $(BUILD)
 $(BUILD)/test_%: tests/test_%.c tests/test.h $(LIB_OBJS) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc -o $@ $< $(LIB_OBJS) $(LDFLAGS)
 
+# Test helper: prints the open fds of whatever process runs it.
+$(FDCHECK): tests/fdcheck.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -pedantic -o $@ $<
+
 test: unit e2e
 
 unit: $(UNIT_BINS)
 	@for t in $(UNIT_BINS); do ./$$t || exit 1; done
 
-e2e: $(BIN)
-	@MYSH=./$(BIN) tests/run_tests.sh
+e2e: $(BIN) $(FDCHECK)
+	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" tests/run_tests.sh
 
 asan:
 	$(MAKE) test BUILD=build/asan BIN=mysh-asan SAN="$(SANITIZERS)"
@@ -57,9 +65,10 @@ asan:
 VALGRIND := valgrind --quiet --leak-check=full --errors-for-leak-kinds=definite,indirect \
             --error-exitcode=99 --child-silent-after-fork=yes
 
-valgrind: $(BIN) $(UNIT_BINS)
+valgrind: $(BIN) $(UNIT_BINS) $(FDCHECK)
 	@for t in $(UNIT_BINS); do $(VALGRIND) ./$$t || exit 1; done
-	@MYSH=./$(BIN) MYSH_WRAP="$(VALGRIND)" TEST_TIMEOUT=60 tests/run_tests.sh
+	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" MYSH_WRAP="$(VALGRIND)" TEST_TIMEOUT=60 \
+		tests/run_tests.sh
 
 clean:
 	rm -rf build mysh mysh-asan
