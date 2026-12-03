@@ -250,5 +250,39 @@ check_bash "stage4: dollar that is not a variable" 'echo $ a$ "$"'
 check_bash "stage4: \$? is read when the command runs" 'true; false; echo $?; echo $?'
 check_bash "stage4: pwd" "pwd"
 
+# ---------------------------------------------------------------- stage 5
+check_bash "stage5: sort < in > out" "sort < fruits.txt > out; cat out"
+check_bash "stage5: >> appends" "echo a >> log; echo a >> log; cat log"
+check_bash "stage5: ls nope 2> err" 'ls nope 2> err; echo "status $?"; cat err'
+check_bash "stage5: > truncates" "echo first > out; echo second > out; cat out"
+check_bash "stage5: redirect before the command" "< fruits.txt sort"
+check_bash "stage5: no spaces" "sort>out<fruits.txt; cat out"
+check_bash "stage5: last of several > wins" "echo x > a > b; cat a; echo -; cat b"
+check_bash "stage5: > alone creates the file" "> empty; ls empty; cat empty"
+check_bash "stage5: target from a variable" 'export F=name.txt; echo x > $F; cat name.txt'
+check_bash "stage5: quoted target with a space" 'echo x > "my file"; cat "my file"'
+check_bash "stage5: created with mode 0644" "echo x > f; find f -perm 644"
+check_bash "stage5: stdout and stderr to different files" \
+    'ls fruits.txt nope > out 2> err; cat out; cat err'
+check "stage5: missing input file" $'cat < missing\necho "status $?"' "status 1" 0 \
+    "mysh: missing: No such file or directory"
+check_bash "stage5: missing input does not run the command" 'echo hi < missing; echo $?'
+check "stage5: output to a directory" "echo x > subdir" "" 1 "mysh: subdir: Is a directory"
+check "stage5: missing target is a syntax error" "echo >" "" 2 \
+    "mysh: syntax error near unexpected token \`newline'"
+check "stage5: empty expansion is an ambiguous redirect" 'echo x > $UNSET_VAR' "" 1 \
+    'mysh: $UNSET_VAR: ambiguous redirect'
+check_bash "stage5: built-in output redirected" "pwd > p; cat p"
+check_bash "stage5: built-in redirect does not stick" "pwd > p; echo after; cat p"
+check "stage5: built-in stderr redirected" "cd /nope 2> err; cat err" \
+    "mysh: cd: /nope: No such file or directory"
+check_bash "stage5: built-in with failed redirect" 'pwd > /nonexistent/x; echo "status $?"'
+check_bash "stage5: exit with a redirect still exits" "exit 4 > out; echo no"
+check "stage5: no fds leak into commands" "\$FDCHECK" "0 1 2"
+check "stage5: no fds leak after built-in redirects" \
+    $'pwd > a; cd . 2> b; export X=1 > c\n$FDCHECK' "0 1 2"
+check "stage5: redirected command sees only 0 1 2" \
+    '$FDCHECK < fruits.txt > out 2> err; cat out' "0 1 2"
+
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

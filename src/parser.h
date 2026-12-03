@@ -3,8 +3,10 @@
  *
  * Grammar so far (recursive descent, one function per rule):
  *
- *     list    ::= command { ';' command } [ ';' ]
- *     command ::= WORD { WORD }
+ *     list     ::= command { ';' command } [ ';' ]
+ *     command  ::= element { element }
+ *     element  ::= WORD | redirect
+ *     redirect ::= ( '<' | '>' | '>>' | '2>' ) WORD
  *
  * Words are stored unexpanded: $VAR and ~ are expanded when each command
  * runs, so `false; echo $?` sees the status of `false`.
@@ -16,9 +18,23 @@
 
 #include <stddef.h>
 
+typedef enum {
+    REDIR_IN,     /* < file   : fd 0, read */
+    REDIR_OUT,    /* > file   : fd 1, create/truncate */
+    REDIR_APPEND, /* >> file  : fd 1, create/append */
+    REDIR_ERR,    /* 2> file  : fd 2, create/truncate */
+} redirect_kind;
+
+typedef struct {
+    redirect_kind kind;
+    word target; /* unexpanded, like the command's words */
+} redirect;
+
 typedef struct {
     word *words;
     size_t nwords;
+    redirect *redirs; /* in the order written: they are applied left to right */
+    size_t nredirs;
 } command;
 
 typedef struct {

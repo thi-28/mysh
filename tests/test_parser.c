@@ -98,7 +98,59 @@ static void test_only_semicolon(void)
 static void test_operator_not_supported_yet(void)
 {
     CHECK_PARSE_ERROR("ls | wc", "`|' is not supported yet");
-    CHECK_PARSE_ERROR("ls; < f", "`<' is not supported yet");
+    CHECK_PARSE_ERROR("ls; sleep 1 &", "`&' is not supported yet");
+}
+
+static void test_redirects(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("sort < in > out", &list, &err) == PARSE_OK);
+    command *c = &list.cmds[0];
+    CHECK(c->nwords == 1);
+    CHECK(c->nredirs == 2);
+    CHECK(c->redirs[0].kind == REDIR_IN);
+    CHECK_STR(c->redirs[0].target.text, "in");
+    CHECK(c->redirs[1].kind == REDIR_OUT);
+    CHECK_STR(c->redirs[1].target.text, "out");
+    command_list_free(&list);
+}
+
+static void test_redirect_kinds(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("cmd 2> e >> l", &list, &err) == PARSE_OK);
+    CHECK(list.cmds[0].redirs[0].kind == REDIR_ERR);
+    CHECK(list.cmds[0].redirs[1].kind == REDIR_APPEND);
+    command_list_free(&list);
+}
+
+static void test_words_around_redirects(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("echo a > f b", &list, &err) == PARSE_OK);
+    CHECK(list.cmds[0].nwords == 3);
+    CHECK_STR(list.cmds[0].words[2].text, "b");
+    CHECK(list.cmds[0].nredirs == 1);
+    command_list_free(&list);
+}
+
+static void test_redirect_only(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("> f", &list, &err) == PARSE_OK);
+    CHECK(list.cmds[0].nwords == 0 && list.cmds[0].nredirs == 1);
+    command_list_free(&list);
+}
+
+static void test_redirect_without_target(void)
+{
+    CHECK_PARSE_ERROR("echo >", "syntax error near unexpected token `newline'");
+    CHECK_PARSE_ERROR("echo > ; ls", "syntax error near unexpected token `;'");
+    CHECK_PARSE_ERROR("cat < > f", "syntax error near unexpected token `>'");
 }
 
 int main(void)
@@ -112,5 +164,10 @@ int main(void)
     RUN_TEST(test_double_semicolon);
     RUN_TEST(test_only_semicolon);
     RUN_TEST(test_operator_not_supported_yet);
+    RUN_TEST(test_redirects);
+    RUN_TEST(test_redirect_kinds);
+    RUN_TEST(test_words_around_redirects);
+    RUN_TEST(test_redirect_only);
+    RUN_TEST(test_redirect_without_target);
     return test_summary("parser");
 }
