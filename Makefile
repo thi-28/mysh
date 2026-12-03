@@ -1,7 +1,8 @@
 # mysh Makefile
 #
 #   make          build ./mysh
-#   make test     unit tests (tests/test_*.c) + end-to-end tests (tests/run_tests.sh)
+#   make test     unit tests (tests/test_*.c), end-to-end tests (tests/run_tests.sh)
+#                 and interactive tests on a pseudo-terminal (tests/run_pty_tests.py)
 #   make asan     rebuild everything with AddressSanitizer + UBSan and run the tests
 #   make valgrind run the tests with every mysh process under Valgrind (Linux only)
 #   make clean    remove build output
@@ -59,8 +60,13 @@ test: unit e2e
 unit: $(UNIT_BINS)
 	@for t in $(UNIT_BINS); do ./$$t || exit 1; done
 
+# The pty tests need python3 (for its pty module); skip them without it.
+PTY_TESTS := if command -v python3 >/dev/null 2>&1; then tests/run_pty_tests.py; \
+             else echo "pty tests skipped: python3 not found"; fi
+
 e2e: $(BIN) $(FDCHECK) $(SIGDFL)
 	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" $(SIGDFL) tests/run_tests.sh
+	@export MYSH=./$(BIN); $(PTY_TESTS)
 
 asan:
 	$(MAKE) test BUILD=build/asan BIN=mysh-asan SAN="$(SANITIZERS)"
@@ -72,6 +78,7 @@ valgrind: $(BIN) $(UNIT_BINS) $(FDCHECK) $(SIGDFL)
 	@for t in $(UNIT_BINS); do $(VALGRIND) ./$$t || exit 1; done
 	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" MYSH_WRAP="$(VALGRIND)" TEST_TIMEOUT=60 \
 		$(SIGDFL) tests/run_tests.sh
+	@export MYSH=./$(BIN) MYSH_WRAP="$(VALGRIND)" TEST_TIMEOUT=60; $(PTY_TESTS)
 
 clean:
 	rm -rf build mysh mysh-asan
