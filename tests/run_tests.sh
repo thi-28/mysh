@@ -45,9 +45,21 @@ WORK=$SCRATCH/work
 # A predictable environment, identical for mysh and bash.
 export HOME=$SCRATCH/home
 export LC_ALL=C
-export FDCHECK=${FDCHECK:-$ROOT/build/fdcheck}
+export FDCHECK=${FDCHECK:-$ROOT/build/tools/fdcheck}
 unset OLDPWD CDPATH
 mkdir -p "$HOME"
+
+# Close every fd above 2 that this script inherited. CI runners leave some
+# open (e.g. 142 and 145 on GitHub's Ubuntu image), and programs started by
+# mysh inherit them just as they would from bash, so the fd-leak tests would
+# report fds that mysh never opened. fdcheck lists them for us.
+if [ -x "$FDCHECK" ]; then
+    for fd in $("$FDCHECK"); do
+        if [ "$fd" -gt 2 ]; then
+            eval "exec $fd<&-"
+        fi
+    done
+fi
 
 pass=0
 fail=0
