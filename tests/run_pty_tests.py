@@ -141,6 +141,81 @@ def test_prompt_and_a_command(s):
     s.saw(b"hello", "command output missing")
 
 
+def test_ctrl_c_at_empty_prompt(s):
+    s.send(CTRL_C)
+    s.expect(PROMPT)
+    s.run("echo alive $?")
+    s.saw(b"alive 130", "expected $? = 130 after ^C, as in bash")
+
+
+def test_ctrl_c_discards_half_typed_line(s):
+    s.send(b'echo PART""IAL')
+    s.send(CTRL_C)
+    s.expect(PROMPT)
+    s.run("echo next")
+    if b"PARTIAL" in s.output:
+        raise Failure("the interrupted line was run")
+
+
+def test_ctrl_c_kills_only_the_foreground_command(s):
+    s.send(b'sleep 10; echo RE""ACHED\n')
+    time.sleep(SETTLE)
+    start = time.monotonic()
+    s.send(CTRL_C)
+    s.expect(PROMPT)
+    if time.monotonic() - start > 5:
+        raise Failure("prompt came back only after sleep finished")
+    s.run("echo status $?")
+    s.saw(b"status 130", "expected status 130 from the killed sleep")
+    if b"REACHED" in s.output:
+        raise Failure("rest of the line ran after Ctrl-C")
+
+
+def test_ctrl_c_kills_every_stage_of_a_pipeline(s):
+    s.send(b"sleep 10 | sleep 10\n")
+    time.sleep(SETTLE)
+    s.send(CTRL_C)
+    s.expect(PROMPT, timeout=5)
+    s.run("echo status $?")
+    s.saw(b"status 130", "expected status 130")
+
+
+def test_ctrl_backslash_at_prompt_is_ignored(s):
+    s.send(CTRL_BACKSLASH)
+    s.run('echo ali""ve')
+    s.saw(b"alive", "shell did not run the next command")
+
+
+def test_ctrl_backslash_kills_the_command(s):
+    s.send(b"sleep 10\n")
+    time.sleep(SETTLE)
+    s.send(CTRL_BACKSLASH)
+    s.expect(PROMPT, timeout=5)
+    s.run("echo status $?")
+    s.saw(b"status 131", "expected status 131 (128 + SIGQUIT)")
+
+
+def test_children_do_not_inherit_ignored_sigquit(s):
+    # The shell ignores SIGQUIT; if the child kept that, sh would survive.
+    s.run("sh -c 'kill -QUIT $$'; echo status $?")
+    s.saw(b"status 131", "child still ignores SIGQUIT")
+
+
+def test_sigint_to_the_child_alone_does_not_stop_the_line(s):
+    # Only sh gets SIGINT (not the terminal's process group), so the shell
+    # was not interrupted and runs the rest of the line.
+    s.run("sh -c 'kill -INT $$'; echo after $?")
+    s.saw(b"after 130", "expected 'after 130'")
+
+
+def test_shell_survives_many_ctrl_c(s):
+    for _ in range(5):
+        s.send(CTRL_C)
+        s.expect(PROMPT)
+    s.run("echo st\"\"ill here")
+    s.saw(b"still here", "shell stopped responding")
+
+
 TESTS = [obj for name, obj in sorted(globals().items()) if name.startswith("test_")]
 
 

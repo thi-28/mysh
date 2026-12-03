@@ -2,6 +2,7 @@
 #include "exec.h"
 #include "expand.h"
 #include "redirect.h"
+#include "signals.h"
 #include "status.h"
 #include "util.h"
 
@@ -48,7 +49,13 @@ static _Noreturn void exec_child(char **argv, const command *cmd)
     _exit(err == ENOENT ? 127 : 126);
 }
 
-/* Wait for one child, retrying if a signal interrupts the wait. */
+/*
+ * Wait for one child, retrying on EINTR. Ctrl-C reaches the shell too (it
+ * is in the same process group as the child), but an interactive shell
+ * keeps SIGINT blocked here, so it stays pending and exec_list sees it
+ * once the command is done. Any other caught signal would interrupt the
+ * wait; the child is still running, so just wait again.
+ */
 static int wait_for_child(pid_t pid)
 {
     int wstatus;
@@ -70,8 +77,10 @@ static int run_external(char **argv, const command *cmd)
         report_errno("fork");
         return 1;
     }
-    if (pid == 0)
+    if (pid == 0) {
+        signals_restore_for_child();
         exec_child(argv, cmd);
+    }
     return wait_for_child(pid);
 }
 
@@ -212,6 +221,7 @@ static int run_pipeline(const pipeline *pl)
             break;
         }
         if (pid == 0) {
+            signals_restore_for_child();
             wire_child(prev_read, out);
             run_stage(&pl->cmds[i]);
         }
@@ -231,7 +241,10 @@ static int run_pipeline(const pipeline *pl)
 
 void exec_list(const command_list *list)
 {
-    for (size_t i = 0; i < list->npipelines && !exit_requested; i++) {
+    /* Ctrl-C abandons the rest of the line, like bash: in
+     * `sleep 10; echo done`, interrupting sleep skips the echo. */
+    for (size_t i = 0; i < list->npipelines && !exit_requested && !signals_interrupted();
+         i++) {
         const pipeline *pl = &list->pipelines[i];
         /* A lone command runs built-ins in the shell itself (cd must). */
         last_status = pl->ncmds == 1 ? run_command(&pl->cmds[0]) : run_pipeline(pl);

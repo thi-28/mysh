@@ -1,10 +1,12 @@
 #include "shell.h"
 #include "exec.h"
 #include "parser.h"
+#include "signals.h"
 #include "status.h"
 #include "tokenizer.h"
 #include "util.h"
 
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,21 +24,31 @@ static void print_prompt(void)
     fflush(stderr);
 }
 
+typedef enum {
+    READ_LINE,        /* a line is in the buffer */
+    READ_EOF,         /* end of input (Ctrl-D) or a read error */
+    READ_INTERRUPTED, /* Ctrl-C while waiting for input */
+} read_result;
+
 /*
  * Read one line from stdin into *buf (grown by getline as needed).
- * Strips the trailing newline. Returns false on EOF or a read error.
+ * Strips the trailing newline. In an interactive shell, first wait for
+ * input in a way Ctrl-C can interrupt (the terminal then throws away the
+ * half-typed line by itself).
  */
-static bool read_line(char **buf, size_t *cap)
+static read_result read_line(char **buf, size_t *cap)
 {
+    if (!signals_wait_for_input(STDIN_FILENO))
+        return READ_INTERRUPTED;
     ssize_t n = getline(buf, cap, stdin);
     if (n < 0) {
         if (ferror(stdin))
             report_errno("read");
-        return false;
+        return READ_EOF;
     }
     if (n > 0 && (*buf)[n - 1] == '\n')
         (*buf)[n - 1] = '\0';
-    return true;
+    return READ_LINE;
 }
 
 /*
@@ -76,26 +88,42 @@ int shell_run(void)
     size_t cap = 0;
 
     /*
-     * When reading a script, read it unbuffered (one byte per read), like
-     * bash. Children share fd 0 and its file offset with the shell. With a
-     * stdio buffer, the shell would have read ahead past lines it hasn't run
-     * yet, so a child reading stdin (`cat` in a script) would miss them, and a
-     * child that runs libc's exit cleanup would seek fd 0 back and make the
-     * shell re-run lines. Unbuffered, the offset is always exactly at the next
-     * line. A terminal already delivers one line per read, so it is left alone.
+     * Read stdin unbuffered (one byte per read), like bash.
+     *
+     * Scripts: children share fd 0 and its file offset with the shell. With
+     * a stdio buffer, the shell would have read ahead past lines it hasn't
+     * run yet, so a child reading stdin (`cat` in a script) would miss them,
+     * and a child that runs libc's exit cleanup would seek fd 0 back and make
+     * the shell re-run lines. Unbuffered, the offset is always exactly at the
+     * next line.
+     *
+     * Terminals: the shell waits for input with pselect on fd 0, which can't
+     * see text already sitting in a stdio buffer.
      */
-    if (!interactive && setvbuf(stdin, NULL, _IONBF, 0) != 0)
+    if (setvbuf(stdin, NULL, _IONBF, 0) != 0)
         report_errno("setvbuf");
+    if (interactive && !signals_init_interactive())
+        return 1;
 
     for (;;) {
+        signals_clear_interrupt();
         if (interactive)
             print_prompt();
-        if (!read_line(&line, &cap)) {
+        read_result r = read_line(&line, &cap);
+        if (r == READ_EOF) {
             if (interactive)
                 fputc('\n', stderr); /* leave the terminal on a fresh line after ^D */
             break;
         }
-        if (!process_line(line))
+        if (r == READ_INTERRUPTED) {
+            last_status = 128 + SIGINT; /* bash: ^C at the prompt sets $? to 130 */
+            fputc('\n', stderr);       /* the prompt goes on the line after ^C */
+            continue;
+        }
+        bool keep_going = process_line(line);
+        if (signals_interrupted())
+            fputc('\n', stderr); /* a command was killed by ^C: move past the ^C */
+        if (!keep_going)
             break;
     }
 

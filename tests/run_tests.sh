@@ -338,5 +338,13 @@ check "stage6: no fds leak out of a pipeline" \
 check "stage6: no fds leak with redirects in stages" \
     '$FDCHECK < fruits.txt | cat > out 2> err; cat out' "0 1 2"
 
+# ---------------------------------------------------------------- stage 7
+# Ctrl-C itself is tested on a pseudo-terminal by tests/run_pty_tests.py.
+# Here mysh is not interactive, so like bash it must leave every signal
+# disposition as it found it, for itself and for the commands it runs.
+check_bash "stage7: script passes SIGINT disposition on" "sh -c 'kill -INT \$\$'; echo \$?"
+check_bash "stage7: script passes SIGQUIT disposition on" "sh -c 'kill -QUIT \$\$'; echo \$?"
+check_bash "stage7: SIGTERM still kills a child" "sh -c 'kill -TERM \$\$'; echo \$?"
+
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
