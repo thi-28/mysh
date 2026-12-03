@@ -5,15 +5,31 @@
  * will see, with quotes and backslashes already removed.
  *
  *   'single'   everything literal until the next '
- *   "double"   literal except \" and \\ (backslash before anything else stays)
+ *   "double"   literal except \" \\ \$ (backslash before anything else stays);
+ *              $VAR still expands later
  *   \c         outside quotes: c is taken literally (a trailing \ stays a \)
+ *
+ * Expansion ($VAR, ~) happens later, at execution time, so each word also
+ * remembers how every character was quoted.
  *
  * Operators are recognised even without spaces around them ("ls|wc").
  */
 #ifndef MYSH_TOKENIZER_H
 #define MYSH_TOKENIZER_H
 
+#include <stdbool.h>
 #include <stddef.h>
+
+/* How one character of a word was written. Decides what expansion may do. */
+#define Q_NONE '-'    /* unquoted: $ and ~ expand */
+#define Q_DOUBLE '"'  /* inside "...": $ expands, ~ does not */
+#define Q_LITERAL '\'' /* inside '...' or after a backslash: never expands */
+
+typedef struct {
+    char *text;  /* quotes removed */
+    char *quote; /* quote[i] is Q_NONE, Q_DOUBLE or Q_LITERAL for text[i] */
+    bool quoted; /* any quoting at all: keeps "" and "$EMPTY" as an argument */
+} word;
 
 typedef enum {
     TOK_WORD,
@@ -30,7 +46,7 @@ typedef enum {
 
 typedef struct {
     token_type type;
-    char *text; /* WORD: the unquoted text (may be ""). Operators: NULL. */
+    word word; /* WORD only. For operators word.text and word.quote are NULL. */
 } token;
 
 typedef struct {
@@ -52,6 +68,9 @@ typedef enum {
 tokenize_result tokenize(const char *line, token_list *out);
 
 void token_list_free(token_list *list);
+
+void word_free(word *w);
+word word_copy(const word *w);
 
 /* "word" for TOK_WORD, otherwise the operator's spelling ("|", "&&", ...). */
 const char *token_type_str(token_type type);

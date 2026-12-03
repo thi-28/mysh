@@ -29,7 +29,7 @@ static char *render(const char *line)
             sb_putc(&sb, ' ');
         if (tokens.items[i].type == TOK_WORD) {
             sb_putc(&sb, '[');
-            sb_puts(&sb, tokens.items[i].text);
+            sb_puts(&sb, tokens.items[i].word.text);
             sb_putc(&sb, ']');
         } else {
             sb_puts(&sb, token_type_str(tokens.items[i].type));
@@ -127,6 +127,42 @@ static void test_escaped_quote_at_end_of_dquote(void)
     CHECK_TOKENS("\"abc\\\"", "error: syntax error: unterminated double quote");
 }
 
+/* ---------------------------------------------------------- quote marks */
+
+/* The quote mark string of the first word of line. */
+static char *marks(const char *line)
+{
+    token_list t;
+    if (tokenize(line, &t) != TOKENIZE_OK || t.count == 0)
+        return NULL;
+    char *m = xstrdup(t.items[0].word.quote);
+    token_list_free(&t);
+    return m;
+}
+
+#define CHECK_MARKS(line, want)  \
+    do {                         \
+        char *got = marks(line); \
+        CHECK_STR(got, want);    \
+        free(got);               \
+    } while (0)
+
+static void test_marks_unquoted(void) { CHECK_MARKS("ab", "--"); }
+static void test_marks_mixed(void) { CHECK_MARKS("a'b'\"c\"\\d", "-'\"'"); }
+static void test_marks_escaped_dollar_in_dquotes(void) { CHECK_MARKS("\"\\$x\"", "'\""); }
+static void test_marks_kept_backslash_in_dquotes(void) { CHECK_MARKS("\"\\n\"", "\"\""); }
+
+static void test_quoted_flag(void)
+{
+    token_list t;
+    CHECK(tokenize("plain 'q' \"\" a\\b", &t) == TOKENIZE_OK);
+    CHECK(!t.items[0].word.quoted);
+    CHECK(t.items[1].word.quoted);
+    CHECK(t.items[2].word.quoted); /* "" is an empty but real word */
+    CHECK(t.items[3].word.quoted);
+    token_list_free(&t);
+}
+
 /* -------------------------------------------------------------- helpers */
 
 static void test_token_type_str(void)
@@ -142,7 +178,7 @@ static void test_operator_text_is_null(void)
     CHECK(tokenize("a | b", &t) == TOKENIZE_OK);
     CHECK(t.count == 3);
     CHECK(t.items[1].type == TOK_PIPE);
-    CHECK(t.items[1].text == NULL);
+    CHECK(t.items[1].word.text == NULL);
     token_list_free(&t);
     CHECK(t.count == 0 && t.items == NULL);
 }
@@ -190,6 +226,11 @@ int main(void)
     RUN_TEST(test_unterminated_after_tokens);
     RUN_TEST(test_escaped_quote_does_not_open);
     RUN_TEST(test_escaped_quote_at_end_of_dquote);
+    RUN_TEST(test_marks_unquoted);
+    RUN_TEST(test_marks_mixed);
+    RUN_TEST(test_marks_escaped_dollar_in_dquotes);
+    RUN_TEST(test_marks_kept_backslash_in_dquotes);
+    RUN_TEST(test_quoted_flag);
     RUN_TEST(test_token_type_str);
     RUN_TEST(test_operator_text_is_null);
     return test_summary("tokenizer");

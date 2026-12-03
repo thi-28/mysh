@@ -22,7 +22,7 @@ parse_result parse_command(const token_list *tokens, command *cmd, parse_error *
     cmd->argc = tokens->count;
     cmd->argv = xmalloc((cmd->argc + 1) * sizeof *cmd->argv);
     for (size_t i = 0; i < cmd->argc; i++)
-        cmd->argv[i] = xstrdup(tokens->items[i].text);
+        cmd->argv[i] = xstrdup(tokens->items[i].word.text);
     cmd->argv[cmd->argc] = NULL;
     return PARSE_OK;
 }

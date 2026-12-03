@@ -48,40 +48,71 @@ static size_t match_operator(const char *s, token_type *type)
     return 0;
 }
 
-static void push_token(token_list *list, token_type type, char *text)
+static void push_token(token_list *list, token_type type, word w)
 {
     if (list->count == list->cap) {
         list->cap = list->cap ? list->cap * 2 : 8;
         list->items = xrealloc(list->items, list->cap * sizeof *list->items);
     }
     list->items[list->count].type = type;
-    list->items[list->count].text = text;
+    list->items[list->count].word = w;
     list->count++;
 }
 
+/* A word under construction: text and per-character quote marks grow together. */
+typedef struct {
+    strbuf text;
+    strbuf quote;
+    bool quoted;
+} word_builder;
+
+static void wb_put(word_builder *wb, char c, char how)
+{
+    sb_putc(&wb->text, c);
+    sb_putc(&wb->quote, how);
+}
+
+static word wb_take(word_builder *wb)
+{
+    word w;
+    w.text = sb_take(&wb->text);
+    w.quote = sb_take(&wb->quote);
+    w.quoted = wb->quoted;
+    return w;
+}
+
+static void wb_free(word_builder *wb)
+{
+    sb_free(&wb->text);
+    sb_free(&wb->quote);
+}
+
 /* 'text': copy everything up to the closing quote. *p points past the opening '. */
-static tokenize_result read_single_quoted(const char **p, strbuf *sb)
+static tokenize_result read_single_quoted(const char **p, word_builder *wb)
 {
     const char *s = *p;
     while (*s != '\'') {
         if (*s == '\0')
             return TOKENIZE_UNTERMINATED_SQUOTE;
-        sb_putc(sb, *s++);
+        wb_put(wb, *s++, Q_LITERAL);
     }
     *p = s + 1;
     return TOKENIZE_OK;
 }
 
-/* "text": \" and \\ are escapes; any other backslash is kept as-is. */
-static tokenize_result read_double_quoted(const char **p, strbuf *sb)
+/* "text": \" \\ and \$ are escapes; any other backslash is kept as-is. */
+static tokenize_result read_double_quoted(const char **p, word_builder *wb)
 {
     const char *s = *p;
     while (*s != '"') {
         if (*s == '\0')
             return TOKENIZE_UNTERMINATED_DQUOTE;
-        if (s[0] == '\\' && (s[1] == '"' || s[1] == '\\'))
-            s++;
-        sb_putc(sb, *s++);
+        if (s[0] == '\\' && (s[1] == '"' || s[1] == '\\' || s[1] == '$')) {
+            wb_put(wb, s[1], Q_LITERAL);
+            s += 2;
+        } else {
+            wb_put(wb, *s++, Q_DOUBLE);
+        }
     }
     *p = s + 1;
     return TOKENIZE_OK;
@@ -91,7 +122,7 @@ static tokenize_result read_double_quoted(const char **p, strbuf *sb)
  * Read one word starting at *p. Quoted pieces and unquoted pieces that touch
  * each other join into one word: "a"'b'c is the single word abc.
  */
-static tokenize_result read_word(const char **p, strbuf *sb)
+static tokenize_result read_word(const char **p, word_builder *wb)
 {
     const char *s = *p;
     tokenize_result r = TOKENIZE_OK;
@@ -99,18 +130,21 @@ static tokenize_result read_word(const char **p, strbuf *sb)
     while (r == TOKENIZE_OK && *s && !is_blank(*s) && !is_operator_char(*s)) {
         if (*s == '\'') {
             s++;
-            r = read_single_quoted(&s, sb);
+            wb->quoted = true;
+            r = read_single_quoted(&s, wb);
         } else if (*s == '"') {
             s++;
-            r = read_double_quoted(&s, sb);
+            wb->quoted = true;
+            r = read_double_quoted(&s, wb);
         } else if (*s == '\\') {
             s++;
+            wb->quoted = true;
             if (*s)
-                sb_putc(sb, *s++);
+                wb_put(wb, *s++, Q_LITERAL);
             else
-                sb_putc(sb, '\\'); /* lone trailing backslash: keep it */
+                wb_put(wb, '\\', Q_LITERAL); /* lone trailing backslash: keep it */
         } else {
-            sb_putc(sb, *s++);
+            wb_put(wb, *s++, Q_NONE);
         }
     }
     *p = s;
@@ -132,29 +166,46 @@ tokenize_result tokenize(const char *line, token_list *out)
         token_type type;
         size_t len = match_operator(p, &type);
         if (len > 0) {
-            push_token(out, type, NULL);
+            word none = {NULL, NULL, false};
+            push_token(out, type, none);
             p += len;
             continue;
         }
 
-        strbuf sb = STRBUF_INIT;
-        tokenize_result r = read_word(&p, &sb);
+        word_builder wb = {STRBUF_INIT, STRBUF_INIT, false};
+        tokenize_result r = read_word(&p, &wb);
         if (r != TOKENIZE_OK) {
-            sb_free(&sb);
+            wb_free(&wb);
             token_list_free(out);
             return r;
         }
-        push_token(out, TOK_WORD, sb_take(&sb));
+        push_token(out, TOK_WORD, wb_take(&wb));
     }
 }
 
 void token_list_free(token_list *list)
 {
     for (size_t i = 0; i < list->count; i++)
-        free(list->items[i].text);
+        word_free(&list->items[i].word);
     free(list->items);
     list->items = NULL;
     list->count = list->cap = 0;
+}
+
+void word_free(word *w)
+{
+    free(w->text);
+    free(w->quote);
+    w->text = w->quote = NULL;
+}
+
+word word_copy(const word *w)
+{
+    word c;
+    c.text = xstrdup(w->text);
+    c.quote = xstrdup(w->quote);
+    c.quoted = w->quoted;
+    return c;
 }
 
 const char *token_type_str(token_type type)
