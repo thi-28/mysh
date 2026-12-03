@@ -14,6 +14,10 @@
 #              run INPUT through mysh and bash, compare stdout and status.
 #
 # Prefix a call with NO_EOL=1 to send INPUT without a trailing newline.
+# Prefix check_bash with SQUEEZE=1 to compare stdout with runs of spaces
+# squeezed to one: bash 5.3 widened the status column of `jobs` (27
+# characters, 24 before), so only the content is compared with bash; mysh's
+# exact layout is pinned by `check` tests.
 #
 # Environment:
 #   MYSH          path to the binary under test (default ./mysh)
@@ -163,6 +167,10 @@ check_bash() {
     got_out=$(cat "$SCRATCH/out")
     got_err=$(cat "$SCRATCH/err")
 
+    if [ "${SQUEEZE:-0}" = 1 ]; then
+        bash_out=$(printf '%s' "$bash_out" | tr -s ' ')
+        got_out=$(printf '%s' "$got_out" | tr -s ' ')
+    fi
     if [ "$got_out" == "$bash_out" ] && [ "$RUN_STATUS" == "$bash_status" ]; then
         pass=$((pass + 1))
     else
@@ -349,19 +357,21 @@ check_bash "stage7: SIGTERM still kills a child" "sh -c 'kill -TERM \$\$'; echo 
 # ---------------------------------------------------------------- stage 8
 # Job control itself (process groups, Ctrl-Z, fg, bg) needs a terminal and
 # is tested in tests/run_pty_tests.py. A script still has `&` and `jobs`.
-check_bash "stage8: jobs lists background jobs" $'sleep 1 &\nsleep 1 & sleep 1 &\njobs'
-check_bash "stage8: a finished job is shown once" $'true &\nsleep 0.3\njobs\njobs'
-check_bash "stage8: Exit N for a failed job" $'false &\nsleep 0.3\njobs'
+SQUEEZE=1 check_bash "stage8: jobs lists background jobs" $'sleep 1 &\nsleep 1 & sleep 1 &\njobs'
+SQUEEZE=1 check_bash "stage8: a finished job is shown once" $'true &\nsleep 0.3\njobs\njobs'
+SQUEEZE=1 check_bash "stage8: Exit N for a failed job" $'false &\nsleep 0.3\njobs'
 check_bash "stage8: \$? after & is 0" 'false & echo $?'
-check_bash "stage8: job numbers restart when the table empties" \
+SQUEEZE=1 check_bash "stage8: job numbers restart when the table empties" \
     $'true &\nsleep 0.3\njobs\ntrue &\nsleep 0.3\njobs'
 check_bash "stage8: background output arrives" $'echo hi &\nsleep 0.3'
-check_bash "stage8: background pipeline" $'echo abc | tr a-z A-Z &\nsleep 0.3; jobs'
-check_bash "stage8: job text is shown as typed" $'sleep \'1\'  &\njobs'
-check_bash "stage8: & then more commands on the line" $'sleep 1 & echo next; jobs'
+SQUEEZE=1 check_bash "stage8: background pipeline" $'echo abc | tr a-z A-Z &\nsleep 0.3; jobs'
+SQUEEZE=1 check_bash "stage8: job text is shown as typed" $'sleep \'1\'  &\njobs'
+SQUEEZE=1 check_bash "stage8: & then more commands on the line" $'sleep 1 & echo next; jobs'
 check_bash "stage8: background job reads /dev/null, not the script" \
     $'cat &\nsleep 0.3\necho next'
 check_bash "stage8: background built-in runs in a child" $'cd / &\nsleep 0.2; pwd'
+check "stage8: jobs layout (bash 5.2 and older)" $'sleep 1 & sleep 1 &\ntrue &\nsleep 0.3\njobs' \
+    $'[1]   Running                 sleep 1 &\n[2]-  Running                 sleep 1 &\n[3]+  Done                    true'
 check "stage8: fg without job control" "fg" "" 1 "mysh: fg: no job control"
 check "stage8: bg without job control" "bg" "" 1 "mysh: bg: no job control"
 check "stage8: & alone is a syntax error" "&" "" 2 \
