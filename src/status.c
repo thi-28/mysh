@@ -3,6 +3,7 @@
 #include <sys/wait.h>
 
 int last_status = 0;
+bool exit_requested = false;
 
 int status_from_wait(int wstatus)
 {

@@ -5,73 +5,112 @@
 #include "test.h"
 #include "tokenizer.h"
 
-/* Tokenize and parse line; the caller must command_free on PARSE_OK. */
-static parse_result parse_line(const char *line, command *cmd, parse_error *err)
+/* Tokenize and parse line; the caller must command_list_free on PARSE_OK. */
+static parse_result parse_line(const char *line, command_list *list, parse_error *err)
 {
     token_list tokens;
     if (tokenize(line, &tokens) != TOKENIZE_OK)
         return PARSE_ERROR;
-    parse_result r = parse_command(&tokens, cmd, err);
+    parse_result r = parse(&tokens, list, err);
     token_list_free(&tokens);
     return r;
 }
 
+/* Parse a line that must fail and check the error message. */
+#define CHECK_PARSE_ERROR(line, want)                         \
+    do {                                                      \
+        command_list l_;                                      \
+        parse_error e_;                                       \
+        CHECK(parse_line(line, &l_, &e_) == PARSE_ERROR);     \
+        CHECK_STR(e_.message, want);                          \
+        CHECK(l_.cmds == NULL && l_.ncmds == 0);              \
+    } while (0)
+
 static void test_empty_line(void)
 {
-    command cmd;
+    command_list list;
     parse_error err;
-    CHECK(parse_line("   ", &cmd, &err) == PARSE_EMPTY);
-    CHECK(cmd.argv == NULL && cmd.argc == 0);
+    CHECK(parse_line("   ", &list, &err) == PARSE_EMPTY);
+    CHECK(list.cmds == NULL && list.ncmds == 0);
 }
 
 static void test_simple_command(void)
 {
-    command cmd;
+    command_list list;
     parse_error err;
-    CHECK(parse_line("ls -l /tmp", &cmd, &err) == PARSE_OK);
-    CHECK(cmd.argc == 3);
-    CHECK_STR(cmd.argv[0], "ls");
-    CHECK_STR(cmd.argv[1], "-l");
-    CHECK_STR(cmd.argv[2], "/tmp");
-    CHECK(cmd.argv[3] == NULL); /* execvp needs the NULL terminator */
-    command_free(&cmd);
+    CHECK(parse_line("ls -l /tmp", &list, &err) == PARSE_OK);
+    CHECK(list.ncmds == 1);
+    CHECK(list.cmds[0].nwords == 3);
+    CHECK_STR(list.cmds[0].words[0].text, "ls");
+    CHECK_STR(list.cmds[0].words[2].text, "/tmp");
+    command_list_free(&list);
+    CHECK(list.cmds == NULL && list.ncmds == 0);
 }
 
-static void test_quoted_and_empty_arguments(void)
+static void test_words_keep_quote_marks(void)
 {
-    command cmd;
+    command_list list;
     parse_error err;
-    CHECK(parse_line("printf '%s' \"\" 'a b'", &cmd, &err) == PARSE_OK);
-    CHECK(cmd.argc == 4);
-    CHECK_STR(cmd.argv[2], "");
-    CHECK_STR(cmd.argv[3], "a b");
-    command_free(&cmd);
+    CHECK(parse_line("echo '$X' \"$Y\"", &list, &err) == PARSE_OK);
+    CHECK_STR(list.cmds[0].words[1].quote, "''");
+    CHECK_STR(list.cmds[0].words[2].quote, "\"\"");
+    CHECK(list.cmds[0].words[1].quoted);
+    CHECK(!list.cmds[0].words[0].quoted);
+    command_list_free(&list);
+}
+
+static void test_semicolon_list(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("cd /tmp; pwd;ls -a", &list, &err) == PARSE_OK);
+    CHECK(list.ncmds == 3);
+    CHECK_STR(list.cmds[0].words[1].text, "/tmp");
+    CHECK_STR(list.cmds[1].words[0].text, "pwd");
+    CHECK(list.cmds[2].nwords == 2);
+    command_list_free(&list);
+}
+
+static void test_trailing_semicolon(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("true ;", &list, &err) == PARSE_OK);
+    CHECK(list.ncmds == 1);
+    command_list_free(&list);
+}
+
+static void test_leading_semicolon(void)
+{
+    CHECK_PARSE_ERROR("; ls", "syntax error near unexpected token `;'");
+}
+
+static void test_double_semicolon(void)
+{
+    CHECK_PARSE_ERROR("ls;; pwd", "syntax error near unexpected token `;'");
+}
+
+static void test_only_semicolon(void)
+{
+    CHECK_PARSE_ERROR(";", "syntax error near unexpected token `;'");
 }
 
 static void test_operator_not_supported_yet(void)
 {
-    command cmd;
-    parse_error err;
-    CHECK(parse_line("ls | wc", &cmd, &err) == PARSE_ERROR);
-    CHECK_STR(err.message, "`|' is not supported yet");
-    CHECK(cmd.argv == NULL); /* nothing to free after an error */
-}
-
-static void test_command_free_resets(void)
-{
-    command cmd;
-    parse_error err;
-    CHECK(parse_line("echo hi", &cmd, &err) == PARSE_OK);
-    command_free(&cmd);
-    CHECK(cmd.argv == NULL && cmd.argc == 0);
+    CHECK_PARSE_ERROR("ls | wc", "`|' is not supported yet");
+    CHECK_PARSE_ERROR("ls; < f", "`<' is not supported yet");
 }
 
 int main(void)
 {
     RUN_TEST(test_empty_line);
     RUN_TEST(test_simple_command);
-    RUN_TEST(test_quoted_and_empty_arguments);
+    RUN_TEST(test_words_keep_quote_marks);
+    RUN_TEST(test_semicolon_list);
+    RUN_TEST(test_trailing_semicolon);
+    RUN_TEST(test_leading_semicolon);
+    RUN_TEST(test_double_semicolon);
+    RUN_TEST(test_only_semicolon);
     RUN_TEST(test_operator_not_supported_yet);
-    RUN_TEST(test_command_free_resets);
     return test_summary("parser");
 }

@@ -39,15 +39,9 @@ static bool read_line(char **buf, size_t *cap)
     return true;
 }
 
-/* Stage 3: `exit` is recognised by name; real built-ins arrive in stage 4. */
-static bool is_exit(const command *cmd)
-{
-    return strcmp(cmd->argv[0], "exit") == 0;
-}
-
 /*
  * Tokenize, parse and run one line. Updates last_status.
- * Returns false when the shell should stop (the `exit` command).
+ * Returns false when the shell should stop (the `exit` built-in ran).
  */
 static bool process_line(const char *line)
 {
@@ -59,23 +53,19 @@ static bool process_line(const char *line)
         return true;
     }
 
-    command cmd;
+    command_list list;
     parse_error err;
-    parse_result pr = parse_command(&tokens, &cmd, &err);
+    parse_result pr = parse(&tokens, &list, &err);
     token_list_free(&tokens);
     if (pr == PARSE_ERROR) {
         report_error("%s", err.message);
         last_status = 2;
         return true;
     }
-    if (pr == PARSE_EMPTY)
-        return true;
-
-    bool keep_going = !is_exit(&cmd);
-    if (keep_going)
-        last_status = exec_command(&cmd);
-    command_free(&cmd);
-    return keep_going;
+    if (pr == PARSE_OK)
+        exec_list(&list);
+    command_list_free(&list);
+    return !exit_requested;
 }
 
 int shell_run(void)

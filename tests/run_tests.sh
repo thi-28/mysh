@@ -207,5 +207,23 @@ check_bash "stage3: absolute path" "/bin/echo abs"
 check_bash "stage3: a child reading stdin gets the rest of the script" $'cat\necho never runs'
 check "stage3: pipes not supported yet" "ls | wc" "" 2 "mysh: \`|' is not supported yet"
 
+# ---------------------------------------------------------------- stage 4
+check_bash "stage4: false; echo \$?" 'false; echo $?'
+check_bash "stage4: \$? after command not found" 'nonexistent_cmd; echo $?'
+check_bash "stage4: exit 3" "exit 3"
+check_bash "stage4: exit stops the rest of the line" "exit 3; echo no"
+check_bash "stage4: exit with no argument uses last status" "false; exit"
+check_bash "stage4: exit 256 wraps to 0" "exit 256"
+check_bash "stage4: exit -1 is 255" "exit -1"
+check "stage4: exit with non-number" "exit abc" "" 2 \
+    "mysh: exit: abc: numeric argument required"
+check "stage4: exit with too many arguments does not exit" $'exit 1 2\necho still here' \
+    "still here" 0 "mysh: exit: too many arguments"
+check_bash "stage4: quoting controls expansion" 'echo '"'"'$HOME'"'"' "$HOME" \$HOME "\$HOME"'
+check_bash "stage4: unquoted empty expansion is dropped" 'printf "[%s]" $UNSET_VAR x "$UNSET_VAR" y; echo'
+check_bash "stage4: tilde" 'echo ~ ~/x "~" a~'
+check_bash "stage4: dollar that is not a variable" 'echo $ a$ "$"'
+check_bash "stage4: \$? is read when the command runs" 'true; false; echo $?; echo $?'
+
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

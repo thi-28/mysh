@@ -1,4 +1,6 @@
+#include "builtins.h"
 #include "exec.h"
+#include "expand.h"
 #include "status.h"
 #include "util.h"
 
@@ -44,7 +46,8 @@ static int wait_for_child(pid_t pid)
     return status_from_wait(wstatus);
 }
 
-int exec_command(const command *cmd)
+/* fork + execvp + waitpid. */
+static int run_external(char **argv)
 {
     /* Flush first: the child gets a copy of any unwritten stdio buffer. */
     fflush(stdout);
@@ -56,6 +59,26 @@ int exec_command(const command *cmd)
         return 1;
     }
     if (pid == 0)
-        exec_child(cmd->argv);
+        exec_child(argv);
     return wait_for_child(pid);
+}
+
+/* Expand the command's words, then run it as a built-in or a program. */
+static int run_command(const command *cmd)
+{
+    size_t argc;
+    char **argv = expand_words(cmd->words, cmd->nwords, &argc);
+    int status = 0; /* a command that expands to nothing succeeds */
+    if (argc > 0) {
+        builtin_fn builtin = builtin_lookup(argv[0]);
+        status = builtin ? builtin(argv) : run_external(argv);
+    }
+    argv_free(argv);
+    return status;
+}
+
+void exec_list(const command_list *list)
+{
+    for (size_t i = 0; i < list->ncmds && !exit_requested; i++)
+        last_status = run_command(&list->cmds[i]);
 }

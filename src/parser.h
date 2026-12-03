@@ -1,9 +1,13 @@
 /*
  * parser.h - turn a token list into a command structure.
  *
- * Stage 3 grammar (grows in later stages):
+ * Grammar so far (recursive descent, one function per rule):
  *
+ *     list    ::= command { ';' command } [ ';' ]
  *     command ::= WORD { WORD }
+ *
+ * Words are stored unexpanded: $VAR and ~ are expanded when each command
+ * runs, so `false; echo $?` sees the status of `false`.
  */
 #ifndef MYSH_PARSER_H
 #define MYSH_PARSER_H
@@ -13,9 +17,14 @@
 #include <stddef.h>
 
 typedef struct {
-    char **argv; /* NULL-terminated, ready for execvp */
-    size_t argc;
+    word *words;
+    size_t nwords;
 } command;
+
+typedef struct {
+    command *cmds;
+    size_t ncmds;
+} command_list;
 
 typedef enum {
     PARSE_OK,
@@ -28,11 +37,12 @@ typedef struct {
 } parse_error;
 
 /*
- * Parse tokens into *cmd. On PARSE_OK the caller frees with command_free.
- * On PARSE_ERROR, err->message holds the text to show after "mysh: ".
+ * Parse tokens into *list. On PARSE_OK the caller frees with
+ * command_list_free. On PARSE_ERROR, err->message holds the text to show
+ * after "mysh: ", and *list is empty.
  */
-parse_result parse_command(const token_list *tokens, command *cmd, parse_error *err);
+parse_result parse(const token_list *tokens, command_list *list, parse_error *err);
 
-void command_free(command *cmd);
+void command_list_free(command_list *list);
 
 #endif

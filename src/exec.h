@@ -7,10 +7,9 @@
 #include "parser.h"
 
 /*
- * Run an external command: fork, execvp in the child, waitpid in the parent.
- * Returns the shell exit status: the exit code, 128 + signal if the child was
- * killed, 127 if the command was not found, 126 if it could not be executed.
+ * Run each command of the list in order, updating last_status after each.
+ * Stops early if `exit` was run (exit_requested).
  */
-int exec_command(const command *cmd);
+void exec_list(const command_list *list);
 
 #endif

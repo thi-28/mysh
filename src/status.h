@@ -10,7 +10,16 @@
 #ifndef MYSH_STATUS_H
 #define MYSH_STATUS_H
 
+#include <stdbool.h>
+
 extern int last_status;
+
+/*
+ * Set by the `exit` built-in: the shell should stop after the current
+ * command, exiting with last_status. Part of the same "how the shell
+ * finishes" state, and global for the same reason.
+ */
+extern bool exit_requested;
 
 /*
  * Convert a wait status from waitpid() into a shell exit status:
