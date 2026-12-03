@@ -107,6 +107,6 @@ static int run_command(const command *cmd)
 
 void exec_list(const command_list *list)
 {
-    for (size_t i = 0; i < list->ncmds && !exit_requested; i++)
-        last_status = run_command(&list->cmds[i]);
+    for (size_t i = 0; i < list->npipelines && !exit_requested; i++)
+        last_status = run_command(&list->pipelines[i].cmds[0]);
 }

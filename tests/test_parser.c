@@ -16,14 +16,17 @@ static parse_result parse_line(const char *line, command_list *list, parse_error
     return r;
 }
 
+/* The only command of the i-th pipeline (no pipes in these tests). */
+#define CMD(list, i) ((list).pipelines[i].cmds[0])
+
 /* Parse a line that must fail and check the error message. */
-#define CHECK_PARSE_ERROR(line, want)                         \
-    do {                                                      \
-        command_list l_;                                      \
-        parse_error e_;                                       \
-        CHECK(parse_line(line, &l_, &e_) == PARSE_ERROR);     \
-        CHECK_STR(e_.message, want);                          \
-        CHECK(l_.cmds == NULL && l_.ncmds == 0);              \
+#define CHECK_PARSE_ERROR(line, want)                          \
+    do {                                                       \
+        command_list l_;                                       \
+        parse_error e_;                                        \
+        CHECK(parse_line(line, &l_, &e_) == PARSE_ERROR);      \
+        CHECK_STR(e_.message, want);                           \
+        CHECK(l_.pipelines == NULL && l_.npipelines == 0);     \
     } while (0)
 
 static void test_empty_line(void)
@@ -31,7 +34,7 @@ static void test_empty_line(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("   ", &list, &err) == PARSE_EMPTY);
-    CHECK(list.cmds == NULL && list.ncmds == 0);
+    CHECK(list.pipelines == NULL && list.npipelines == 0);
 }
 
 static void test_simple_command(void)
@@ -39,12 +42,12 @@ static void test_simple_command(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("ls -l /tmp", &list, &err) == PARSE_OK);
-    CHECK(list.ncmds == 1);
-    CHECK(list.cmds[0].nwords == 3);
-    CHECK_STR(list.cmds[0].words[0].text, "ls");
-    CHECK_STR(list.cmds[0].words[2].text, "/tmp");
+    CHECK(list.npipelines == 1);
+    CHECK(CMD(list, 0).nwords == 3);
+    CHECK_STR(CMD(list, 0).words[0].text, "ls");
+    CHECK_STR(CMD(list, 0).words[2].text, "/tmp");
     command_list_free(&list);
-    CHECK(list.cmds == NULL && list.ncmds == 0);
+    CHECK(list.pipelines == NULL && list.npipelines == 0);
 }
 
 static void test_words_keep_quote_marks(void)
@@ -52,10 +55,10 @@ static void test_words_keep_quote_marks(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("echo '$X' \"$Y\"", &list, &err) == PARSE_OK);
-    CHECK_STR(list.cmds[0].words[1].quote, "''");
-    CHECK_STR(list.cmds[0].words[2].quote, "\"\"");
-    CHECK(list.cmds[0].words[1].quoted);
-    CHECK(!list.cmds[0].words[0].quoted);
+    CHECK_STR(CMD(list, 0).words[1].quote, "''");
+    CHECK_STR(CMD(list, 0).words[2].quote, "\"\"");
+    CHECK(CMD(list, 0).words[1].quoted);
+    CHECK(!CMD(list, 0).words[0].quoted);
     command_list_free(&list);
 }
 
@@ -64,10 +67,10 @@ static void test_semicolon_list(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("cd /tmp; pwd;ls -a", &list, &err) == PARSE_OK);
-    CHECK(list.ncmds == 3);
-    CHECK_STR(list.cmds[0].words[1].text, "/tmp");
-    CHECK_STR(list.cmds[1].words[0].text, "pwd");
-    CHECK(list.cmds[2].nwords == 2);
+    CHECK(list.npipelines == 3);
+    CHECK_STR(CMD(list, 0).words[1].text, "/tmp");
+    CHECK_STR(CMD(list, 1).words[0].text, "pwd");
+    CHECK(CMD(list, 2).nwords == 2);
     command_list_free(&list);
 }
 
@@ -76,7 +79,7 @@ static void test_trailing_semicolon(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("true ;", &list, &err) == PARSE_OK);
-    CHECK(list.ncmds == 1);
+    CHECK(list.npipelines == 1);
     command_list_free(&list);
 }
 
@@ -106,7 +109,7 @@ static void test_redirects(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("sort < in > out", &list, &err) == PARSE_OK);
-    command *c = &list.cmds[0];
+    command *c = &CMD(list, 0);
     CHECK(c->nwords == 1);
     CHECK(c->nredirs == 2);
     CHECK(c->redirs[0].kind == REDIR_IN);
@@ -121,8 +124,8 @@ static void test_redirect_kinds(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("cmd 2> e >> l", &list, &err) == PARSE_OK);
-    CHECK(list.cmds[0].redirs[0].kind == REDIR_ERR);
-    CHECK(list.cmds[0].redirs[1].kind == REDIR_APPEND);
+    CHECK(CMD(list, 0).redirs[0].kind == REDIR_ERR);
+    CHECK(CMD(list, 0).redirs[1].kind == REDIR_APPEND);
     command_list_free(&list);
 }
 
@@ -131,9 +134,9 @@ static void test_words_around_redirects(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("echo a > f b", &list, &err) == PARSE_OK);
-    CHECK(list.cmds[0].nwords == 3);
-    CHECK_STR(list.cmds[0].words[2].text, "b");
-    CHECK(list.cmds[0].nredirs == 1);
+    CHECK(CMD(list, 0).nwords == 3);
+    CHECK_STR(CMD(list, 0).words[2].text, "b");
+    CHECK(CMD(list, 0).nredirs == 1);
     command_list_free(&list);
 }
 
@@ -142,7 +145,7 @@ static void test_redirect_only(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("> f", &list, &err) == PARSE_OK);
-    CHECK(list.cmds[0].nwords == 0 && list.cmds[0].nredirs == 1);
+    CHECK(CMD(list, 0).nwords == 0 && CMD(list, 0).nredirs == 1);
     command_list_free(&list);
 }
 

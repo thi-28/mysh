@@ -3,7 +3,8 @@
  *
  * Grammar so far (recursive descent, one function per rule):
  *
- *     list     ::= command { ';' command } [ ';' ]
+ *     list     ::= pipeline { ';' pipeline } [ ';' ]
+ *     pipeline ::= command
  *     command  ::= element { element }
  *     element  ::= WORD | redirect
  *     redirect ::= ( '<' | '>' | '>>' | '2>' ) WORD
@@ -37,9 +38,15 @@ typedef struct {
     size_t nredirs;
 } command;
 
+/* One or more commands; stage N's stdout feeds stage N+1's stdin. */
 typedef struct {
     command *cmds;
     size_t ncmds;
+} pipeline;
+
+typedef struct {
+    pipeline *pipelines;
+    size_t npipelines;
 } command_list;
 
 typedef enum {

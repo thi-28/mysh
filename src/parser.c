@@ -117,20 +117,48 @@ static bool parse_command(parser *p, command *cmd)
     return false;
 }
 
-static void list_append(command_list *list, command cmd)
+static void pipeline_free(pipeline *pl)
 {
-    list->cmds = xrealloc(list->cmds, (list->ncmds + 1) * sizeof *list->cmds);
-    list->cmds[list->ncmds++] = cmd;
+    for (size_t i = 0; i < pl->ncmds; i++)
+        command_free(&pl->cmds[i]);
+    free(pl->cmds);
+    pl->cmds = NULL;
+    pl->ncmds = 0;
 }
 
-/* list ::= command { ';' command } [ ';' ] */
+static void pipeline_append(pipeline *pl, command cmd)
+{
+    pl->cmds = xrealloc(pl->cmds, (pl->ncmds + 1) * sizeof *pl->cmds);
+    pl->cmds[pl->ncmds++] = cmd;
+}
+
+/* pipeline ::= command */
+static bool parse_pipeline(parser *p, pipeline *pl)
+{
+    pl->cmds = NULL;
+    pl->ncmds = 0;
+    command cmd;
+    if (!parse_command(p, &cmd))
+        return false;
+    pipeline_append(pl, cmd);
+    return true;
+}
+
+static void list_append(command_list *list, pipeline pl)
+{
+    list->pipelines = xrealloc(list->pipelines,
+                               (list->npipelines + 1) * sizeof *list->pipelines);
+    list->pipelines[list->npipelines++] = pl;
+}
+
+/* list ::= pipeline { ';' pipeline } [ ';' ] */
 static bool parse_list(parser *p, command_list *list)
 {
     for (;;) {
-        command cmd;
-        if (!parse_command(p, &cmd))
+        pipeline pl;
+        if (!parse_pipeline(p, &pl))
             return false;
-        list_append(list, cmd);
+        list_append(list, pl);
 
         if (peek(p) == NULL)
             return true;
@@ -147,8 +175,8 @@ static bool parse_list(parser *p, command_list *list)
 
 parse_result parse(const token_list *tokens, command_list *list, parse_error *err)
 {
-    list->cmds = NULL;
-    list->ncmds = 0;
+    list->pipelines = NULL;
+    list->npipelines = 0;
     if (tokens->count == 0)
         return PARSE_EMPTY;
 
@@ -162,9 +190,9 @@ parse_result parse(const token_list *tokens, command_list *list, parse_error *er
 
 void command_list_free(command_list *list)
 {
-    for (size_t i = 0; i < list->ncmds; i++)
-        command_free(&list->cmds[i]);
-    free(list->cmds);
-    list->cmds = NULL;
-    list->ncmds = 0;
+    for (size_t i = 0; i < list->npipelines; i++)
+        pipeline_free(&list->pipelines[i]);
+    free(list->pipelines);
+    list->pipelines = NULL;
+    list->npipelines = 0;
 }
