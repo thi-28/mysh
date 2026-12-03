@@ -1,17 +1,22 @@
 /*
- * parser.h - turn a token list into a command structure.
+ * parser.h - turn a token list into a syntax tree (recursive descent).
  *
- * Grammar so far (recursive descent, one function per rule):
+ * Grammar (EBNF; one function per rule in parser.c):
  *
- *     list     ::= pipeline { sep pipeline } [ sep ]
- *     sep      ::= ';' | '&'          ('&' runs the pipeline before it in the background)
+ *     list     ::= and_or { sep and_or } [ sep ]
+ *     sep      ::= ';' | '&'              ('&': run the and_or before it in the background)
+ *     and_or   ::= pipeline { ( '&&' | '||' ) pipeline }
  *     pipeline ::= command { '|' command }
  *     command  ::= element { element }
  *     element  ::= WORD | redirect
  *     redirect ::= ( '<' | '>' | '>>' | '2>' ) WORD
  *
+ * Precedence, loosest first: ';' and '&', then '&&' and '||' (equal, left to
+ * right), then '|'. So `a | b && c || d & e` is
+ * `( ((a | b) && c) || d ) &` followed by `e`.
+ *
  * Words are stored unexpanded: $VAR and ~ are expanded when each command
- * runs, so `false; echo $?` sees the status of `false`.
+ * runs, so `false || echo $?` sees the status of `false`.
  */
 #ifndef MYSH_PARSER_H
 #define MYSH_PARSER_H
@@ -44,13 +49,28 @@ typedef struct {
 typedef struct {
     command *cmds;
     size_t ncmds;
-    bool background; /* followed by '&' */
-    char *text;      /* as typed, without the '&': shown by `jobs` */
+    char *text; /* as typed: shown by `jobs` if it is stopped */
 } pipeline;
 
+/* The operator in front of a pipeline in an and_or list. */
+typedef enum {
+    OP_FIRST, /* the first pipeline: always runs */
+    OP_AND,   /* &&: runs if the status so far is 0 */
+    OP_OR,    /* ||: runs if the status so far is not 0 */
+} logic_op;
+
+/* p1 && p2 || p3 ... */
 typedef struct {
     pipeline *pipelines;
+    logic_op *ops;   /* ops[i] is the operator before pipelines[i] */
     size_t npipelines;
+    bool background; /* followed by '&' */
+    char *text;      /* as typed, without the '&' */
+} and_or;
+
+typedef struct {
+    and_or *items;
+    size_t count;
 } command_list;
 
 typedef enum {

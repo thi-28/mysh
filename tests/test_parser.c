@@ -16,8 +16,8 @@ static parse_result parse_line(const char *line, command_list *list, parse_error
     return r;
 }
 
-/* The only command of the i-th pipeline (no pipes in these tests). */
-#define CMD(list, i) ((list).pipelines[i].cmds[0])
+/* The only command of the i-th and_or (no pipes, && or || in these tests). */
+#define CMD(list, i) ((list).items[i].pipelines[0].cmds[0])
 
 /* Parse a line that must fail and check the error message. */
 #define CHECK_PARSE_ERROR(line, want)                          \
@@ -26,7 +26,7 @@ static parse_result parse_line(const char *line, command_list *list, parse_error
         parse_error e_;                                        \
         CHECK(parse_line(line, &l_, &e_) == PARSE_ERROR);      \
         CHECK_STR(e_.message, want);                           \
-        CHECK(l_.pipelines == NULL && l_.npipelines == 0);     \
+        CHECK(l_.items == NULL && l_.count == 0);     \
     } while (0)
 
 static void test_empty_line(void)
@@ -34,7 +34,7 @@ static void test_empty_line(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("   ", &list, &err) == PARSE_EMPTY);
-    CHECK(list.pipelines == NULL && list.npipelines == 0);
+    CHECK(list.items == NULL && list.count == 0);
 }
 
 static void test_simple_command(void)
@@ -42,12 +42,12 @@ static void test_simple_command(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("ls -l /tmp", &list, &err) == PARSE_OK);
-    CHECK(list.npipelines == 1);
+    CHECK(list.count == 1);
     CHECK(CMD(list, 0).nwords == 3);
     CHECK_STR(CMD(list, 0).words[0].text, "ls");
     CHECK_STR(CMD(list, 0).words[2].text, "/tmp");
     command_list_free(&list);
-    CHECK(list.pipelines == NULL && list.npipelines == 0);
+    CHECK(list.items == NULL && list.count == 0);
 }
 
 static void test_words_keep_quote_marks(void)
@@ -67,7 +67,7 @@ static void test_semicolon_list(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("cd /tmp; pwd;ls -a", &list, &err) == PARSE_OK);
-    CHECK(list.npipelines == 3);
+    CHECK(list.count == 3);
     CHECK_STR(CMD(list, 0).words[1].text, "/tmp");
     CHECK_STR(CMD(list, 1).words[0].text, "pwd");
     CHECK(CMD(list, 2).nwords == 2);
@@ -79,7 +79,7 @@ static void test_trailing_semicolon(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("true ;", &list, &err) == PARSE_OK);
-    CHECK(list.npipelines == 1);
+    CHECK(list.count == 1);
     command_list_free(&list);
 }
 
@@ -96,12 +96,6 @@ static void test_double_semicolon(void)
 static void test_only_semicolon(void)
 {
     CHECK_PARSE_ERROR(";", "syntax error near unexpected token `;'");
-}
-
-static void test_operator_not_supported_yet(void)
-{
-    CHECK_PARSE_ERROR("ls && wc", "`&&' is not supported yet");
-    CHECK_PARSE_ERROR("ls||wc", "`||' is not supported yet");
 }
 
 static void test_redirects(void)
@@ -161,8 +155,8 @@ static void test_pipeline(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("cat f | grep x | wc -l", &list, &err) == PARSE_OK);
-    CHECK(list.npipelines == 1);
-    pipeline *pl = &list.pipelines[0];
+    CHECK(list.count == 1);
+    pipeline *pl = &list.items[0].pipelines[0];
     CHECK(pl->ncmds == 3);
     CHECK_STR(pl->cmds[0].words[0].text, "cat");
     CHECK_STR(pl->cmds[1].words[1].text, "x");
@@ -175,8 +169,8 @@ static void test_pipeline_without_spaces(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("echo a|tr a b", &list, &err) == PARSE_OK);
-    CHECK(list.pipelines[0].ncmds == 2);
-    CHECK(list.pipelines[0].cmds[0].nwords == 2);
+    CHECK(list.items[0].pipelines[0].ncmds == 2);
+    CHECK(list.items[0].pipelines[0].cmds[0].nwords == 2);
     command_list_free(&list);
 }
 
@@ -185,11 +179,11 @@ static void test_pipelines_in_a_list(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("a | b; c; d | e | f", &list, &err) == PARSE_OK);
-    CHECK(list.npipelines == 3);
-    CHECK(list.pipelines[0].ncmds == 2);
-    CHECK(list.pipelines[1].ncmds == 1);
-    CHECK(list.pipelines[2].ncmds == 3);
-    CHECK_STR(list.pipelines[2].cmds[2].words[0].text, "f");
+    CHECK(list.count == 3);
+    CHECK(list.items[0].pipelines[0].ncmds == 2);
+    CHECK(list.items[1].pipelines[0].ncmds == 1);
+    CHECK(list.items[2].pipelines[0].ncmds == 3);
+    CHECK_STR(list.items[2].pipelines[0].cmds[2].words[0].text, "f");
     command_list_free(&list);
 }
 
@@ -198,7 +192,7 @@ static void test_redirects_inside_pipeline(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("sort < in | uniq > out", &list, &err) == PARSE_OK);
-    pipeline *pl = &list.pipelines[0];
+    pipeline *pl = &list.items[0].pipelines[0];
     CHECK(pl->ncmds == 2);
     CHECK(pl->cmds[0].nredirs == 1 && pl->cmds[0].redirs[0].kind == REDIR_IN);
     CHECK(pl->cmds[1].nredirs == 1 && pl->cmds[1].redirs[0].kind == REDIR_OUT);
@@ -220,11 +214,11 @@ static void test_background(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("sleep 30 & echo hi", &list, &err) == PARSE_OK);
-    CHECK(list.npipelines == 2);
-    CHECK(list.pipelines[0].background);
-    CHECK(!list.pipelines[1].background);
-    CHECK_STR(list.pipelines[0].text, "sleep 30");
-    CHECK_STR(list.pipelines[1].text, "echo hi");
+    CHECK(list.count == 2);
+    CHECK(list.items[0].background);
+    CHECK(!list.items[1].background);
+    CHECK_STR(list.items[0].text, "sleep 30");
+    CHECK_STR(list.items[1].text, "echo hi");
     command_list_free(&list);
 }
 
@@ -233,10 +227,10 @@ static void test_trailing_ampersand(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("a | b &", &list, &err) == PARSE_OK);
-    CHECK(list.npipelines == 1);
-    CHECK(list.pipelines[0].background);
-    CHECK(list.pipelines[0].ncmds == 2);
-    CHECK_STR(list.pipelines[0].text, "a | b");
+    CHECK(list.count == 1);
+    CHECK(list.items[0].background);
+    CHECK(list.items[0].pipelines[0].ncmds == 2);
+    CHECK_STR(list.items[0].text, "a | b");
     command_list_free(&list);
 }
 
@@ -245,9 +239,9 @@ static void test_mixed_separators(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("a & b; c&d", &list, &err) == PARSE_OK);
-    CHECK(list.npipelines == 4);
-    CHECK(list.pipelines[0].background && !list.pipelines[1].background);
-    CHECK(list.pipelines[2].background && !list.pipelines[3].background);
+    CHECK(list.count == 4);
+    CHECK(list.items[0].background && !list.items[1].background);
+    CHECK(list.items[2].background && !list.items[3].background);
     command_list_free(&list);
 }
 
@@ -256,7 +250,7 @@ static void test_text_is_as_typed(void)
     command_list list;
     parse_error err;
     CHECK(parse_line("  echo 'a  b' > \"o f\"|wc   ;", &list, &err) == PARSE_OK);
-    CHECK_STR(list.pipelines[0].text, "echo 'a  b' > \"o f\"|wc");
+    CHECK_STR(list.items[0].text, "echo 'a  b' > \"o f\"|wc");
     command_list_free(&list);
 }
 
@@ -264,8 +258,87 @@ static void test_ampersand_errors(void)
 {
     CHECK_PARSE_ERROR("&", "syntax error near unexpected token `&'");
     CHECK_PARSE_ERROR("sleep 1 & ;", "syntax error near unexpected token `;'");
-    CHECK_PARSE_ERROR("a && b", "`&&' is not supported yet");
     CHECK_PARSE_ERROR("a & & b", "syntax error near unexpected token `&'");
+}
+
+static void test_and_or(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("false && echo no || echo yes", &list, &err) == PARSE_OK);
+    CHECK(list.count == 1);
+    and_or *ao = &list.items[0];
+    CHECK(ao->npipelines == 3);
+    CHECK(ao->ops[0] == OP_FIRST);
+    CHECK(ao->ops[1] == OP_AND);
+    CHECK(ao->ops[2] == OP_OR);
+    CHECK_STR(ao->pipelines[1].cmds[0].words[1].text, "no");
+    CHECK_STR(ao->pipelines[2].cmds[0].words[1].text, "yes");
+    command_list_free(&list);
+}
+
+static void test_and_or_without_spaces(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("true&&echo a||echo b", &list, &err) == PARSE_OK);
+    CHECK(list.items[0].npipelines == 3);
+    CHECK(list.items[0].ops[1] == OP_AND && list.items[0].ops[2] == OP_OR);
+    command_list_free(&list);
+}
+
+/* | binds tighter than && and ||, which bind tighter than ; and &. */
+static void test_precedence(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("a | b && c || d & e", &list, &err) == PARSE_OK);
+    CHECK(list.count == 2);
+    and_or *ao = &list.items[0];
+    CHECK(ao->background);
+    CHECK(ao->npipelines == 3);
+    CHECK(ao->pipelines[0].ncmds == 2); /* a | b stays one pipeline */
+    CHECK_STR(ao->pipelines[0].text, "a | b");
+    CHECK_STR(ao->text, "a | b && c || d");
+    CHECK(!list.items[1].background);
+    CHECK(list.items[1].npipelines == 1);
+    command_list_free(&list);
+}
+
+static void test_and_or_in_a_list(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("a && b; c || d; e", &list, &err) == PARSE_OK);
+    CHECK(list.count == 3);
+    CHECK(list.items[0].npipelines == 2 && list.items[0].ops[1] == OP_AND);
+    CHECK(list.items[1].npipelines == 2 && list.items[1].ops[1] == OP_OR);
+    CHECK(list.items[2].npipelines == 1);
+    command_list_free(&list);
+}
+
+static void test_redirects_in_and_or(void)
+{
+    command_list list;
+    parse_error err;
+    CHECK(parse_line("cmd > out && cat < out", &list, &err) == PARSE_OK);
+    and_or *ao = &list.items[0];
+    CHECK(ao->pipelines[0].cmds[0].nredirs == 1);
+    CHECK(ao->pipelines[1].cmds[0].redirs[0].kind == REDIR_IN);
+    command_list_free(&list);
+}
+
+static void test_and_or_errors(void)
+{
+    CHECK_PARSE_ERROR("&& ls", "syntax error near unexpected token `&&'");
+    CHECK_PARSE_ERROR("|| ls", "syntax error near unexpected token `||'");
+    CHECK_PARSE_ERROR("ls &&", "syntax error near unexpected token `newline'");
+    CHECK_PARSE_ERROR("ls ||", "syntax error near unexpected token `newline'");
+    CHECK_PARSE_ERROR("ls && || wc", "syntax error near unexpected token `||'");
+    CHECK_PARSE_ERROR("ls && ; wc", "syntax error near unexpected token `;'");
+    CHECK_PARSE_ERROR("ls || & wc", "syntax error near unexpected token `&'");
+    CHECK_PARSE_ERROR("ls | && wc", "syntax error near unexpected token `&&'");
+    CHECK_PARSE_ERROR("a && b && > ", "syntax error near unexpected token `newline'");
 }
 
 int main(void)
@@ -278,7 +351,6 @@ int main(void)
     RUN_TEST(test_leading_semicolon);
     RUN_TEST(test_double_semicolon);
     RUN_TEST(test_only_semicolon);
-    RUN_TEST(test_operator_not_supported_yet);
     RUN_TEST(test_redirects);
     RUN_TEST(test_redirect_kinds);
     RUN_TEST(test_words_around_redirects);
@@ -294,5 +366,11 @@ int main(void)
     RUN_TEST(test_mixed_separators);
     RUN_TEST(test_text_is_as_typed);
     RUN_TEST(test_ampersand_errors);
+    RUN_TEST(test_and_or);
+    RUN_TEST(test_and_or_without_spaces);
+    RUN_TEST(test_precedence);
+    RUN_TEST(test_and_or_in_a_list);
+    RUN_TEST(test_redirects_in_and_or);
+    RUN_TEST(test_and_or_errors);
     return test_summary("parser");
 }

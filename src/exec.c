@@ -136,7 +136,7 @@ static _Noreturn void run_stage(const command *cmd)
  * just handed out and the read end the previous stage used, so it holds at
  * most one pipe fd between iterations and none at the end.
  */
-static int run_job(const pipeline *pl)
+static int run_job(const pipeline *pl, bool background)
 {
     job *j = job_new(pl->text);
     int prev_read = NO_FD; /* read end of the pipe from the previous stage */
@@ -160,7 +160,7 @@ static int run_job(const pipeline *pl)
             break;
         }
         if (pid == 0) {
-            job_enter_child(job_pgid(j), pl->background, i == 0);
+            job_enter_child(job_pgid(j), background, i == 0);
             wire_child(prev_read, out);
             run_stage(&pl->cmds[i]);
         }
@@ -178,7 +178,7 @@ static int run_job(const pipeline *pl)
     /* On failure, stages already started still run to completion (they
      * see EOF or SIGPIPE on the half-built pipeline); wait for them anyway. */
     int status = 0;
-    if (pl->background)
+    if (background)
         job_start_background(j);
     else
         status = job_wait_foreground(j);
@@ -201,21 +201,78 @@ static int run_simple(const pipeline *pl)
     if (argc == 0 || builtin != NULL)
         status = run_in_shell(builtin, argv, cmd);
     else
-        status = run_job(pl);
+        status = run_job(pl, false);
     argv_free(argv);
     return status;
+}
+
+static int run_pipeline(const pipeline *pl)
+{
+    return pl->ncmds == 1 ? run_simple(pl) : run_job(pl, false);
+}
+
+/* Stop running commands: `exit` ran, or Ctrl-C interrupted the line. */
+static bool must_stop(void)
+{
+    return exit_requested || signals_interrupted();
+}
+
+/*
+ * p1 && p2 || p3 ...: run p1; then each later pipeline runs only if the
+ * status so far allows it (&&: it was 0, ||: it was not). A skipped
+ * pipeline leaves the status unchanged, so in `false && a || b`, b runs.
+ * $? is updated after every pipeline, so `false || echo $?` prints 1.
+ */
+static int run_and_or(const and_or *ao)
+{
+    int status = 0;
+    for (size_t i = 0; i < ao->npipelines && !must_stop(); i++) {
+        logic_op op = ao->ops[i];
+        if ((op == OP_AND && status != 0) || (op == OP_OR && status == 0))
+            continue;
+        status = run_pipeline(&ao->pipelines[i]);
+        last_status = status;
+    }
+    return status;
+}
+
+/*
+ * `a && b &`: the whole and_or runs in the background. One pipeline is
+ * simply a background job. Several need a sub-shell: a forked copy of
+ * mysh that runs the list (deciding as it goes) and exits with its status.
+ * The sub-shell is the job, as in bash.
+ */
+static int run_in_background(const and_or *ao)
+{
+    if (ao->npipelines == 1)
+        return run_job(&ao->pipelines[0], true);
+
+    job *j = job_new(ao->text);
+    flush_all();
+    pid_t pid = fork();
+    if (pid < 0) {
+        report_errno("fork");
+        job_free(j);
+        return 1;
+    }
+    if (pid == 0) {
+        job_enter_child(0, true, true);
+        jobs_enter_subshell();
+        int status = run_and_or(ao);
+        flush_all();
+        _exit(status);
+    }
+    job_add_process(j, pid);
+    job_start_background(j);
+    return 0;
 }
 
 void exec_list(const command_list *list)
 {
     /* Ctrl-C abandons the rest of the line, like bash: in
      * `sleep 10; echo done`, interrupting sleep skips the echo. */
-    for (size_t i = 0; i < list->npipelines && !exit_requested && !signals_interrupted();
-         i++) {
-        const pipeline *pl = &list->pipelines[i];
-        if (pl->ncmds == 1 && !pl->background)
-            last_status = run_simple(pl);
-        else
-            last_status = run_job(pl);
+    for (size_t i = 0; i < list->count && !must_stop(); i++) {
+        const and_or *ao = &list->items[i];
+        last_status = ao->background ? run_in_background(ao) : run_and_or(ao);
     }
 }

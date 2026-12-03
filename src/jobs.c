@@ -320,6 +320,17 @@ void job_enter_child(pid_t pgid, bool background, bool first_stage)
     }
 }
 
+void jobs_enter_subshell(void)
+{
+    /* The parent's jobs aren't ours: forget them (without signalling). */
+    for (size_t i = 0; i < table.count; i++)
+        job_free(table.items[i]);
+    free(table.items);
+    table.items = NULL;
+    table.count = 0;
+    table.enabled = false;
+}
+
 void job_add_process(job *j, pid_t pid)
 {
     if (j->pgid == 0)

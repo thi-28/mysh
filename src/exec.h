@@ -7,8 +7,9 @@
 #include "parser.h"
 
 /*
- * Run each command of the list in order, updating last_status after each.
- * Stops early if `exit` was run (exit_requested).
+ * Run each and_or of the list in order (in the background if it ends with
+ * '&'), updating last_status after every pipeline. Stops early if `exit`
+ * ran or Ctrl-C interrupted the line.
  */
 void exec_list(const command_list *list);
 

@@ -49,6 +49,14 @@ pid_t job_pgid(const job *j);
  */
 void job_enter_child(pid_t pgid, bool background, bool first_stage);
 
+/*
+ * In a forked child that will run several commands itself (the sub-shell
+ * for `a && b &`): turn job control off, so its commands stay in its own
+ * process group and never touch the terminal, and forget the parent's
+ * jobs, which belong to the parent.
+ */
+void jobs_enter_subshell(void);
+
 /* In the parent, after fork: record the child (and set its group too). */
 void job_add_process(job *j, pid_t pid);
 

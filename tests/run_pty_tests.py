@@ -236,6 +236,23 @@ def test_shell_survives_many_ctrl_c(s):
     s.saw(b"still here", "shell stopped responding")
 
 
+def test_ctrl_c_skips_the_rest_of_an_and_or_list(s):
+    s.send(b'sleep 10 || echo RE""ACHED\n')
+    time.sleep(SETTLE)
+    s.send(CTRL_C)
+    s.expect(PROMPT, timeout=5)
+    s.run("echo status $?")
+    s.saw(b"status 130", "expected 130")
+    if b"REACHED" in s.output:
+        raise Failure("|| ran after Ctrl-C")
+
+
+def test_background_and_or_is_one_job(s):
+    s.run("sleep 30 && echo x &")
+    s.run("jobs")
+    s.saw(b"[1]+  Running                 sleep 30 && echo x &", "sub-shell job not listed")
+
+
 # ------------------------------------------------------- job control (stage 8)
 
 

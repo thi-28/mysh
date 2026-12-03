@@ -227,7 +227,6 @@ check "stage3: killed by SIGKILL is 137" "sh -c 'kill -KILL \$\$'" "" 137
 check_bash "stage3: shell keeps going after failures" $'nope1\nfalse\necho still here'
 check_bash "stage3: absolute path" "/bin/echo abs"
 check_bash "stage3: a child reading stdin gets the rest of the script" $'cat\necho never runs'
-check "stage3: && not supported yet" "ls && wc" "" 2 "mysh: \`&&' is not supported yet"
 
 # ---------------------------------------------------------------- stage 4
 check_bash "stage4: cd /tmp; pwd" "cd /tmp; pwd"
@@ -379,6 +378,40 @@ check "stage8: & alone is a syntax error" "&" "" 2 \
 check "stage8: & ; is a syntax error" "sleep 1 & ;" "" 2 \
     "mysh: syntax error near unexpected token \`;'"
 check "stage8: background job sees only 0 1 2" $'$FDCHECK &\nsleep 0.3' "0 1 2"
+
+# ---------------------------------------------------------------- stage 9
+check_bash "stage9: false && echo no || echo yes" "false && echo no || echo yes"
+check_bash "stage9: cd /nope || echo failed" "cd /nope || echo failed"
+check_bash "stage9: && chain runs while successful" "true && echo a && echo b"
+check_bash "stage9: || chain stops at the first success" "false || false || echo c || echo d"
+check_bash "stage9: skipped || keeps the status" 'true || echo never; echo $?'
+check_bash "stage9: skipped && keeps the status" 'false && echo never; echo $?'
+check_bash "stage9: \$? between pipelines" 'false || echo $?'
+check_bash "stage9: \$? after a skipped command" 'false && echo x || echo $?'
+check_bash "stage9: left to right, equal precedence" "true || echo a && echo b"
+check_bash "stage9: long mixed chain" "false && echo a || echo b && echo c || echo d"
+check_bash "stage9: pipelines inside" 'echo abc | grep -q b && echo found; echo abc | grep -q z || echo missing'
+check_bash "stage9: pipeline status decides" "false | true && echo ran"
+check_bash "stage9: no spaces" "true&&echo ok||echo no"
+check_bash "stage9: with ; lists" "false && echo a; echo b"
+check_bash "stage9: built-ins run in the shell" "cd / && pwd"
+check_bash "stage9: built-in status" "export 1x 2>/dev/null || echo bad name"
+check_bash "stage9: exit inside stops everything" "true && exit 3; echo no"
+check_bash "stage9: exit status after skipped exit" "false && exit 3; echo yes"
+check_bash "stage9: redirects inside" 'false > f || cat f; echo "[$?]"; ls f'
+check_bash "stage9: command not found then ||" "nosuchcmd 2>/dev/null || echo fallback"
+check_bash "stage9: background and_or" $'sleep 0.2 && echo later &\necho first; sleep 0.5'
+SQUEEZE=1 check_bash "stage9: background and_or in jobs" $'sleep 1 && true &\njobs'
+SQUEEZE=1 check_bash "stage9: background and_or status" $'false || exit 4 &\nsleep 0.3; jobs'
+check_bash "stage9: & applies to the whole and_or" $'true && cd / &\nsleep 0.2; pwd'
+check "stage9: leading && is a syntax error" "&& ls" "" 2 \
+    "mysh: syntax error near unexpected token \`&&'"
+check "stage9: trailing || is a syntax error" "ls ||" "" 2 \
+    "mysh: syntax error near unexpected token \`newline'"
+check "stage9: && || is a syntax error" "ls && || wc" "" 2 \
+    "mysh: syntax error near unexpected token \`||'"
+check "stage9: background sub-shell sees only 0 1 2" \
+    $'true && $FDCHECK &\nsleep 0.3' "0 1 2"
 
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
