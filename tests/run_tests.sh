@@ -208,6 +208,8 @@ check_bash "stage3: a child reading stdin gets the rest of the script" $'cat\nec
 check "stage3: pipes not supported yet" "ls | wc" "" 2 "mysh: \`|' is not supported yet"
 
 # ---------------------------------------------------------------- stage 4
+check_bash "stage4: cd /tmp; pwd" "cd /tmp; pwd"
+check_bash "stage4: export then expand" 'export X=1; echo $X'
 check_bash "stage4: false; echo \$?" 'false; echo $?'
 check_bash "stage4: \$? after command not found" 'nonexistent_cmd; echo $?'
 check_bash "stage4: exit 3" "exit 3"
@@ -219,11 +221,32 @@ check "stage4: exit with non-number" "exit abc" "" 2 \
     "mysh: exit: abc: numeric argument required"
 check "stage4: exit with too many arguments does not exit" $'exit 1 2\necho still here' \
     "still here" 0 "mysh: exit: too many arguments"
+check_bash "stage4: cd with no argument goes HOME" "cd; pwd"
+check_bash "stage4: cd ~" "cd ~; pwd"
+check_bash "stage4: cd - goes back and prints" "cd /tmp; cd /; cd -; pwd"
+check_bash "stage4: cd updates PWD and OLDPWD" 'cd subdir; echo $PWD; echo $OLDPWD'
+check_bash "stage4: cd .. is logical" "cd subdir; cd ..; pwd"
+check_bash "stage4: cd into a missing dir fails" 'cd /nonexistent; echo $?; pwd'
+check "stage4: cd error message" "cd /nonexistent" "" 1 \
+    "mysh: cd: /nonexistent: No such file or directory"
+check "stage4: cd - without OLDPWD" "cd -" "" 1 "mysh: cd: OLDPWD not set"
+check "stage4: cd without HOME" "unset HOME; cd" "" 1 "mysh: cd: HOME not set"
+check "stage4: cd with too many arguments" "cd a b" "" 1 "mysh: cd: too many arguments"
+check_bash "stage4: cd changes where commands run" "cd subdir; cat file.txt"
+check_bash "stage4: unset" 'export A=x; unset A; echo "[$A]"'
+check "stage4: export invalid name" "export 1X=2" "" 1 \
+    "mysh: export: \`1X=2': not a valid identifier"
+check "stage4: unset invalid name" "unset a-b" "" 1 \
+    "mysh: unset: \`a-b': not a valid identifier"
+check_bash "stage4: exported variables reach children" "export X=from_parent; sh -c 'echo \$X'"
 check_bash "stage4: quoting controls expansion" 'echo '"'"'$HOME'"'"' "$HOME" \$HOME "\$HOME"'
 check_bash "stage4: unquoted empty expansion is dropped" 'printf "[%s]" $UNSET_VAR x "$UNSET_VAR" y; echo'
+check_bash "stage4: braces" 'export N=ab; echo ${N}c $Nc'
+check_bash "stage4: variable inside double quotes" 'export X=hello; echo "$X world"'
 check_bash "stage4: tilde" 'echo ~ ~/x "~" a~'
 check_bash "stage4: dollar that is not a variable" 'echo $ a$ "$"'
 check_bash "stage4: \$? is read when the command runs" 'true; false; echo $?; echo $?'
+check_bash "stage4: pwd" "pwd"
 
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
