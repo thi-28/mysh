@@ -50,6 +50,9 @@ WORK=$SCRATCH/work
 export HOME=$SCRATCH/home
 export LC_ALL=C
 export FDCHECK=${FDCHECK:-$ROOT/build/tools/fdcheck}
+# How long tests wait for a background job to finish (there's no `wait`
+# built-in). Slow builds (ASan, Valgrind) raise it through the Makefile.
+SETTLE=${BG_SETTLE:-0.5}
 unset OLDPWD CDPATH
 mkdir -p "$HOME"
 
@@ -357,27 +360,27 @@ check_bash "stage7: SIGTERM still kills a child" "sh -c 'kill -TERM \$\$'; echo 
 # Job control itself (process groups, Ctrl-Z, fg, bg) needs a terminal and
 # is tested in tests/run_pty_tests.py. A script still has `&` and `jobs`.
 SQUEEZE=1 check_bash "stage8: jobs lists background jobs" $'sleep 1 &\nsleep 1 & sleep 1 &\njobs'
-SQUEEZE=1 check_bash "stage8: a finished job is shown once" $'true &\nsleep 0.3\njobs\njobs'
-SQUEEZE=1 check_bash "stage8: Exit N for a failed job" $'false &\nsleep 0.3\njobs'
+SQUEEZE=1 check_bash "stage8: a finished job is shown once" $'true &\nsleep '"$SETTLE"$'\njobs\njobs'
+SQUEEZE=1 check_bash "stage8: Exit N for a failed job" $'false &\nsleep '"$SETTLE"$'\njobs'
 check_bash "stage8: \$? after & is 0" 'false & echo $?'
 SQUEEZE=1 check_bash "stage8: job numbers restart when the table empties" \
-    $'true &\nsleep 0.3\njobs\ntrue &\nsleep 0.3\njobs'
-check_bash "stage8: background output arrives" $'echo hi &\nsleep 0.3'
-SQUEEZE=1 check_bash "stage8: background pipeline" $'echo abc | tr a-z A-Z &\nsleep 0.3; jobs'
+    $'true &\nsleep '"$SETTLE"$'\njobs\ntrue &\nsleep '"$SETTLE"$'\njobs'
+check_bash "stage8: background output arrives" $'echo hi &\nsleep '"$SETTLE"$''
+SQUEEZE=1 check_bash "stage8: background pipeline" $'echo abc | tr a-z A-Z &\nsleep '"$SETTLE"$'; jobs'
 SQUEEZE=1 check_bash "stage8: job text is shown as typed" $'sleep \'1\'  &\njobs'
 SQUEEZE=1 check_bash "stage8: & then more commands on the line" $'sleep 1 & echo next; jobs'
 check_bash "stage8: background job reads /dev/null, not the script" \
-    $'cat &\nsleep 0.3\necho next'
-check_bash "stage8: background built-in runs in a child" $'cd / &\nsleep 0.2; pwd'
-check "stage8: jobs layout (bash 5.2 and older)" $'sleep 1 & sleep 1 &\ntrue &\nsleep 0.3\njobs' \
-    $'[1]   Running                 sleep 1 &\n[2]-  Running                 sleep 1 &\n[3]+  Done                    true'
+    $'cat &\nsleep '"$SETTLE"$'\necho next'
+check_bash "stage8: background built-in runs in a child" $'cd / &\nsleep '"$SETTLE"$'; pwd'
+check "stage8: jobs layout (bash 5.2 and older)" $'sleep 5 & sleep 5 &\ntrue &\nsleep '"$SETTLE"$'\njobs' \
+    $'[1]   Running                 sleep 5 &\n[2]-  Running                 sleep 5 &\n[3]+  Done                    true'
 check "stage8: fg without job control" "fg" "" 1 "mysh: fg: no job control"
 check "stage8: bg without job control" "bg" "" 1 "mysh: bg: no job control"
 check "stage8: & alone is a syntax error" "&" "" 2 \
     "mysh: syntax error near unexpected token \`&'"
 check "stage8: & ; is a syntax error" "sleep 1 & ;" "" 2 \
     "mysh: syntax error near unexpected token \`;'"
-check "stage8: background job sees only 0 1 2" $'$FDCHECK &\nsleep 0.3' "0 1 2"
+check "stage8: background job sees only 0 1 2" $'$FDCHECK &\nsleep '"$SETTLE"$'' "0 1 2"
 
 # ---------------------------------------------------------------- stage 9
 check_bash "stage9: false && echo no || echo yes" "false && echo no || echo yes"
@@ -400,10 +403,10 @@ check_bash "stage9: exit inside stops everything" "true && exit 3; echo no"
 check_bash "stage9: exit status after skipped exit" "false && exit 3; echo yes"
 check_bash "stage9: redirects inside" 'false > f || cat f; echo "[$?]"; ls f'
 check_bash "stage9: command not found then ||" "nosuchcmd 2>/dev/null || echo fallback"
-check_bash "stage9: background and_or" $'sleep 0.2 && echo later &\necho first; sleep 0.5'
+check_bash "stage9: background and_or" $'sleep 0.2 && echo later &\necho first; sleep '"$SETTLE"$''
 SQUEEZE=1 check_bash "stage9: background and_or in jobs" $'sleep 1 && true &\njobs'
-SQUEEZE=1 check_bash "stage9: background and_or status" $'false || exit 4 &\nsleep 0.3; jobs'
-check_bash "stage9: & applies to the whole and_or" $'true && cd / &\nsleep 0.2; pwd'
+SQUEEZE=1 check_bash "stage9: background and_or status" $'false || exit 4 &\nsleep '"$SETTLE"$'; jobs'
+check_bash "stage9: & applies to the whole and_or" $'true && cd / &\nsleep '"$SETTLE"$'; pwd'
 check "stage9: leading && is a syntax error" "&& ls" "" 2 \
     "mysh: syntax error near unexpected token \`&&'"
 check "stage9: trailing || is a syntax error" "ls ||" "" 2 \
@@ -411,7 +414,7 @@ check "stage9: trailing || is a syntax error" "ls ||" "" 2 \
 check "stage9: && || is a syntax error" "ls && || wc" "" 2 \
     "mysh: syntax error near unexpected token \`||'"
 check "stage9: background sub-shell sees only 0 1 2" \
-    $'true && $FDCHECK &\nsleep 0.3' "0 1 2"
+    $'true && $FDCHECK &\nsleep '"$SETTLE"$'' "0 1 2"
 
 echo "e2e: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

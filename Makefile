@@ -14,6 +14,8 @@
 # a separate object directory (sanitized and plain objects must not mix).
 
 BUILD ?= build
+# Seconds the tests give a background job to finish; slow builds raise it.
+BG_SETTLE ?= 0.5
 BIN   ?= mysh
 SAN   ?=
 
@@ -68,14 +70,14 @@ PTY_TESTS := if command -v python3 >/dev/null 2>&1; then tests/run_pty_tests.py;
              else echo "pty tests skipped: python3 not found"; fi
 
 e2e: $(BIN) $(FDCHECK) $(SIGDFL)
-	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" $(SIGDFL) tests/run_tests.sh
+	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" BG_SETTLE=$(BG_SETTLE) $(SIGDFL) tests/run_tests.sh
 	@export MYSH=./$(BIN); $(PTY_TESTS)
 
 compare: $(BIN) $(SIGDFL)
-	@MYSH=./$(BIN) $(SIGDFL) tests/compare_with_bash.sh
+	@MYSH=./$(BIN) BG_SETTLE=$(BG_SETTLE) $(SIGDFL) tests/compare_with_bash.sh
 
 asan:
-	$(MAKE) test BUILD=build/asan BIN=mysh-asan SAN="$(SANITIZERS)"
+	$(MAKE) test BUILD=build/asan BIN=mysh-asan SAN="$(SANITIZERS)" BG_SETTLE=1.5
 
 VALGRIND := valgrind --quiet --leak-check=full --errors-for-leak-kinds=definite,indirect \
             --error-exitcode=99 --child-silent-after-fork=yes
@@ -83,7 +85,7 @@ VALGRIND := valgrind --quiet --leak-check=full --errors-for-leak-kinds=definite,
 valgrind: $(BIN) $(UNIT_BINS) $(FDCHECK) $(SIGDFL)
 	@for t in $(UNIT_BINS); do $(VALGRIND) ./$$t || exit 1; done
 	@MYSH=./$(BIN) FDCHECK="$(CURDIR)/$(FDCHECK)" MYSH_WRAP="$(VALGRIND)" TEST_TIMEOUT=60 \
-		$(SIGDFL) tests/run_tests.sh
+		BG_SETTLE=2 $(SIGDFL) tests/run_tests.sh
 	@export MYSH=./$(BIN) MYSH_WRAP="$(VALGRIND)" TEST_TIMEOUT=60; $(PTY_TESTS)
 
 CPPCHECK_FLAGS := --std=c11 --enable=warning,style,performance,portability \

@@ -7,7 +7,8 @@
 # of tests/fixtures/ with the same environment. stderr is not compared:
 # error messages say "mysh:" instead of "bash: line 1:".
 #
-# Environment: MYSH (default ./mysh), TEST_TIMEOUT (seconds, default 10).
+# Environment: MYSH (default ./mysh), TEST_TIMEOUT (seconds, default 10),
+# BG_SETTLE (seconds to let background jobs finish, default 0.5).
 # Usage: tests/compare_with_bash.sh [-v]     (-v: also list passing cases)
 
 set -u
@@ -17,6 +18,7 @@ MYSH_BIN=${MYSH:-$ROOT/mysh}
 case $MYSH_BIN in /*) ;; *) MYSH_BIN=$PWD/$MYSH_BIN ;; esac
 BASH_BIN=$(command -v bash)
 TEST_TIMEOUT=${TEST_TIMEOUT:-10}
+SETTLE=${BG_SETTLE:-0.5} # wait for background jobs (raised for slow builds)
 VERBOSE=0
 [ "${1:-}" = "-v" ] && VERBOSE=1
 
@@ -97,9 +99,9 @@ CASES=(
     'export Z=1 && echo $Z'
     'false && echo x || echo $?'
     # background jobs (stage 8)
-    $'echo bg &\nsleep 0.3'
+    $'echo bg &\nsleep '"$SETTLE"
     'false & echo $?'
-    $'true && echo chain &\nsleep 0.3'
+    $'true && echo chain &\nsleep '"$SETTLE"
     # scripts of several lines
     $'echo line1\necho line2\nfalse\necho $?'
     $'cat\necho never printed by the shell'
